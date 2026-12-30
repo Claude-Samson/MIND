@@ -1,0 +1,1837 @@
+{
+  "demos": {
+    "demo_1": {
+      "actual_sim_steps": 500,
+      "agent_plan_exceptions": [],
+      "config": "/home/xfyai/workspace/projects/.worktrees/MIND/m0-baseline/configs/demo_1.json",
+      "demo": "demo_1",
+      "device": "cpu",
+      "early_termination": false,
+      "early_termination_reason": "max_steps_reached",
+      "early_termination_reason_detail": [],
+      "ego": {
+        "accel_max_mps2": 1.0445551031578049,
+        "accel_min_mps2": -0.013701286334278046,
+        "enabled_speed_max_mps": 2.9576492800995333,
+        "enabled_speed_min_mps": 0.057152123761161196,
+        "enabled_step_count": 300,
+        "mileage_m": 15.991660712947343,
+        "recorded_step_count": 500,
+        "speed_max_mps": 2.9608047008514404,
+        "speed_min_mps": 0.056554172188043594,
+        "steering_max_rad": 0.226169301221395,
+        "steering_min_rad": 0.0069439109221118255
+      },
+      "failure_count": 0,
+      "failure_reasons": [],
+      "max_steps_requested": 500,
+      "plan_calls": 60,
+      "planner_plan_records": 60,
+      "prediction": {
+        "prediction_calls_per_plan_mean": 2.0,
+        "root_actor_count_max": 40,
+        "root_actor_count_mean": 35.55,
+        "root_actor_count_min": 28,
+        "root_predictions": 60,
+        "total_predict_scenes_calls": 120
+      },
+      "safety": {
+        "collision_distance_thresholds_m": [
+          2.0,
+          1.0
+        ],
+        "collision_frames_lt_1m": 0,
+        "collision_frames_lt_2m": 0,
+        "collision_pair_steps_lt_1m": 0,
+        "collision_pair_steps_lt_2m": 0,
+        "min_center_distance_info": {
+          "exo_id": "71783",
+          "sim_step": 221,
+          "sim_time": 4.42
+        },
+        "min_center_distance_m": 2.090107968571476,
+        "valid_external_participant_count": 39,
+        "valid_external_participant_ids": [
+          "71325",
+          "71480",
+          "71522",
+          "71605",
+          "71652",
+          "71717",
+          "71726",
+          "71733",
+          "71778",
+          "71783",
+          "71792",
+          "71809",
+          "71813",
+          "71814",
+          "71826",
+          "71841",
+          "71844",
+          "71849",
+          "71851",
+          "71855",
+          "71872",
+          "71877",
+          "71889",
+          "71893",
+          "71901",
+          "71902",
+          "71920",
+          "71926",
+          "71928",
+          "71929",
+          "71935",
+          "71944",
+          "71945",
+          "71953",
+          "71960",
+          "71962",
+          "71965",
+          "71970",
+          "71990"
+        ]
+      },
+      "scenario_tree": {
+        "candidate_tree_count_max": 4,
+        "candidate_tree_count_mean": 2.433333333333333,
+        "leaf_prob_sum_max": 1.0000000000000002,
+        "leaf_prob_sum_mean": 1.0,
+        "leaf_prob_sum_min": 0.9999999999999999,
+        "segment_lengths": [
+          8,
+          10,
+          12,
+          14,
+          16,
+          18,
+          20,
+          30,
+          32,
+          34,
+          36,
+          38,
+          40,
+          42
+        ],
+        "tree_depth_max": 1,
+        "tree_leaf_count_max": 6,
+        "tree_node_count_max": 7,
+        "tree_node_count_mean": 4.390410958904109
+      },
+      "selected_frames": [
+        {
+          "files": {
+            "prediction_json": "demo_1_frame_000_prediction.json",
+            "prediction_npz": "demo_1_frame_000_prediction.npz",
+            "scenario_tree_json": "demo_1_frame_000_scenario_tree.json",
+            "scenario_tree_npz": "demo_1_frame_000_scenario_tree.npz",
+            "traj_tree_json": "demo_1_frame_000_traj_tree.json",
+            "traj_tree_npz": "demo_1_frame_000_traj_tree.npz"
+          },
+          "plan_index": 0,
+          "prediction_meta": {
+            "actor_count": 39,
+            "actor_ids": [
+              "AV",
+              "71783",
+              "71480",
+              "71605",
+              "71717",
+              "71733",
+              "71778",
+              "71813",
+              "71841",
+              "71844",
+              "71849",
+              "71325",
+              "71522",
+              "71652",
+              "71726",
+              "71792",
+              "71814",
+              "71877",
+              "71809",
+              "71826",
+              "71872",
+              "71889",
+              "71851",
+              "71893",
+              "71901",
+              "71902",
+              "71855",
+              "71920",
+              "71926",
+              "71928",
+              "71929",
+              "71935",
+              "71945",
+              "71944",
+              "71953",
+              "71960",
+              "71962",
+              "71965",
+              "71970"
+            ],
+            "num_modes": 6,
+            "pred_len": 60
+          },
+          "role": "enable_initial",
+          "scenario_tree_meta": {
+            "num_trees": 3,
+            "total_nodes": 11,
+            "trees": [
+              {
+                "leaf_prob_sum": 1.0,
+                "max_depth": 1,
+                "num_leaves": 2,
+                "num_nodes": 3,
+                "root_prob": 1.0,
+                "segment_lengths": [
+                  20,
+                  30
+                ],
+                "tree_index": 0
+              },
+              {
+                "leaf_prob_sum": 0.9999999999999999,
+                "max_depth": 1,
+                "num_leaves": 3,
+                "num_nodes": 4,
+                "root_prob": 1.0,
+                "segment_lengths": [
+                  20,
+                  30
+                ],
+                "tree_index": 1
+              },
+              {
+                "leaf_prob_sum": 1.0,
+                "max_depth": 1,
+                "num_leaves": 3,
+                "num_nodes": 4,
+                "root_prob": 1.0,
+                "segment_lengths": [
+                  20,
+                  30
+                ],
+                "tree_index": 2
+              }
+            ]
+          },
+          "sim_time": 4.000000000000003,
+          "traj_tree_meta": {
+            "first_step_control": [
+              0.029897578060626984,
+              0.006943910848349333
+            ],
+            "max_depth": 25,
+            "num_leaves": 3,
+            "num_nodes": 46,
+            "selected_traj_idx": 2
+          }
+        },
+        {
+          "files": {
+            "prediction_json": "demo_1_frame_009_prediction.json",
+            "prediction_npz": "demo_1_frame_009_prediction.npz",
+            "scenario_tree_json": "demo_1_frame_009_scenario_tree.json",
+            "scenario_tree_npz": "demo_1_frame_009_scenario_tree.npz",
+            "traj_tree_json": "demo_1_frame_009_traj_tree.json",
+            "traj_tree_npz": "demo_1_frame_009_traj_tree.npz"
+          },
+          "plan_index": 9,
+          "prediction_meta": {
+            "actor_count": 40,
+            "actor_ids": [
+              "AV",
+              "71783",
+              "71480",
+              "71605",
+              "71717",
+              "71733",
+              "71778",
+              "71813",
+              "71841",
+              "71844",
+              "71849",
+              "71325",
+              "71522",
+              "71652",
+              "71726",
+              "71792",
+              "71814",
+              "71877",
+              "71809",
+              "71826",
+              "71872",
+              "71889",
+              "71851",
+              "71893",
+              "71901",
+              "71902",
+              "71855",
+              "71920",
+              "71926",
+              "71928",
+              "71929",
+              "71935",
+              "71945",
+              "71944",
+              "71953",
+              "71960",
+              "71962",
+              "71965",
+              "71970",
+              "71990"
+            ],
+            "num_modes": 6,
+            "pred_len": 60
+          },
+          "role": "interaction_dense",
+          "scenario_tree_meta": {
+            "num_trees": 4,
+            "total_nodes": 12,
+            "trees": [
+              {
+                "leaf_prob_sum": 1.0,
+                "max_depth": 1,
+                "num_leaves": 1,
+                "num_nodes": 2,
+                "root_prob": 1.0,
+                "segment_lengths": [
+                  18,
+                  32
+                ],
+                "tree_index": 0
+              },
+              {
+                "leaf_prob_sum": 1.0,
+                "max_depth": 1,
+                "num_leaves": 2,
+                "num_nodes": 3,
+                "root_prob": 1.0,
+                "segment_lengths": [
+                  16,
+                  34
+                ],
+                "tree_index": 1
+              },
+              {
+                "leaf_prob_sum": 1.0,
+                "max_depth": 1,
+                "num_leaves": 3,
+                "num_nodes": 4,
+                "root_prob": 1.0,
+                "segment_lengths": [
+                  18,
+                  32
+                ],
+                "tree_index": 2
+              },
+              {
+                "leaf_prob_sum": 1.0,
+                "max_depth": 1,
+                "num_leaves": 2,
+                "num_nodes": 3,
+                "root_prob": 1.0,
+                "segment_lengths": [
+                  20,
+                  30
+                ],
+                "tree_index": 3
+              }
+            ]
+          },
+          "sim_time": 4.8999999999999835,
+          "traj_tree_meta": {
+            "first_step_control": [
+              0.8288934826850891,
+              0.16794410347938538
+            ],
+            "max_depth": 25,
+            "num_leaves": 2,
+            "num_nodes": 34,
+            "selected_traj_idx": 1
+          }
+        }
+      ],
+      "seq_id": "24520ce8-038f-4e5e-a455-8c06877504ab",
+      "success_count": 60,
+      "timing": {
+        "aime_s": {
+          "count": 60,
+          "max": 0.7366744559985818,
+          "mean": 0.5212503325846531,
+          "min": 0.33797650699852966,
+          "p50": 0.5128280305070803,
+          "p95": 0.7202506810041086,
+          "p99": 0.7336302925924246
+        },
+        "ilqr_s": {
+          "count": 60,
+          "max": 8.856328782014316,
+          "mean": 4.295662462801799,
+          "min": 1.3626328029931756,
+          "p50": 4.01589058751415,
+          "p95": 7.3625970699598815,
+          "p99": 8.56399782222972
+        },
+        "plan_total_s": {
+          "count": 60,
+          "max": 9.60481566900853,
+          "mean": 4.823602293815929,
+          "min": 1.7604329159948975,
+          "p50": 4.5112662374958745,
+          "p95": 8.104528353304339,
+          "p99": 9.26118516975155
+        }
+      },
+      "torch_cuda_available": true,
+      "total_runtime_s": 289.56387978899875,
+      "use_cuda_config": false
+    },
+    "demo_2": {
+      "actual_sim_steps": 500,
+      "agent_plan_exceptions": [],
+      "config": "/home/xfyai/workspace/projects/.worktrees/MIND/m0-baseline/configs/demo_2.json",
+      "demo": "demo_2",
+      "device": "cuda:0",
+      "early_termination": false,
+      "early_termination_reason": "max_steps_reached",
+      "early_termination_reason_detail": [],
+      "ego": {
+        "accel_max_mps2": 0.9300271558387511,
+        "accel_min_mps2": 0.020440831699612822,
+        "enabled_speed_max_mps": 5.689141721048839,
+        "enabled_speed_min_mps": 2.364391732512288,
+        "enabled_step_count": 300,
+        "mileage_m": 31.877379371878444,
+        "recorded_step_count": 500,
+        "speed_max_mps": 5.689141721048839,
+        "speed_min_mps": 1.4890972011016856e-07,
+        "steering_max_rad": 0.1166907098784094,
+        "steering_min_rad": -0.3809283840355585
+      },
+      "failure_count": 0,
+      "failure_reasons": [],
+      "max_steps_requested": 500,
+      "plan_calls": 60,
+      "planner_plan_records": 60,
+      "prediction": {
+        "prediction_calls_per_plan_mean": 2.0,
+        "root_actor_count_max": 45,
+        "root_actor_count_mean": 37.266666666666666,
+        "root_actor_count_min": 25,
+        "root_predictions": 60,
+        "total_predict_scenes_calls": 120
+      },
+      "safety": {
+        "collision_distance_thresholds_m": [
+          2.0,
+          1.0
+        ],
+        "collision_frames_lt_1m": 0,
+        "collision_frames_lt_2m": 0,
+        "collision_pair_steps_lt_1m": 0,
+        "collision_pair_steps_lt_2m": 0,
+        "min_center_distance_info": {
+          "exo_id": "199448",
+          "sim_step": 499,
+          "sim_time": 9.98
+        },
+        "min_center_distance_m": 2.618422680602411,
+        "valid_external_participant_count": 44,
+        "valid_external_participant_ids": [
+          "199211",
+          "199217",
+          "199228",
+          "199255",
+          "199273",
+          "199299",
+          "199325",
+          "199358",
+          "199359",
+          "199360",
+          "199361",
+          "199418",
+          "199436",
+          "199437",
+          "199446",
+          "199448",
+          "199449",
+          "199456",
+          "199474",
+          "199476",
+          "199479",
+          "199489",
+          "199490",
+          "199495",
+          "199497",
+          "199501",
+          "199505",
+          "199522",
+          "199535",
+          "199547",
+          "199559",
+          "199573",
+          "199582",
+          "199584",
+          "199599",
+          "199612",
+          "199615",
+          "199622",
+          "199625",
+          "199628",
+          "199635",
+          "199638",
+          "199648",
+          "199652"
+        ]
+      },
+      "scenario_tree": {
+        "candidate_tree_count_max": 6,
+        "candidate_tree_count_mean": 3.35,
+        "leaf_prob_sum_max": 1.0000000000000002,
+        "leaf_prob_sum_mean": 1.0,
+        "leaf_prob_sum_min": 0.9999999999999999,
+        "segment_lengths": [
+          16,
+          18,
+          20,
+          22,
+          24,
+          26,
+          28,
+          30,
+          32,
+          34
+        ],
+        "tree_depth_max": 1,
+        "tree_leaf_count_max": 5,
+        "tree_node_count_max": 6,
+        "tree_node_count_mean": 3.7512437810945274
+      },
+      "selected_frames": [
+        {
+          "files": {
+            "prediction_json": "demo_2_frame_000_prediction.json",
+            "prediction_npz": "demo_2_frame_000_prediction.npz",
+            "scenario_tree_json": "demo_2_frame_000_scenario_tree.json",
+            "scenario_tree_npz": "demo_2_frame_000_scenario_tree.npz",
+            "traj_tree_json": "demo_2_frame_000_traj_tree.json",
+            "traj_tree_npz": "demo_2_frame_000_traj_tree.npz"
+          },
+          "plan_index": 0,
+          "prediction_meta": {
+            "actor_count": 40,
+            "actor_ids": [
+              "AV",
+              "199535",
+              "199299",
+              "199358",
+              "199436",
+              "199437",
+              "199456",
+              "199474",
+              "199476",
+              "199217",
+              "199325",
+              "199448",
+              "199489",
+              "199559",
+              "199255",
+              "199359",
+              "199360",
+              "199361",
+              "199446",
+              "199449",
+              "199479",
+              "199490",
+              "199495",
+              "199497",
+              "199501",
+              "199505",
+              "199522",
+              "199547",
+              "199211",
+              "199228",
+              "199273",
+              "199418",
+              "199573",
+              "199584",
+              "199582",
+              "199599",
+              "199612",
+              "199615",
+              "199622",
+              "199625"
+            ],
+            "num_modes": 6,
+            "pred_len": 60
+          },
+          "role": "enable_initial",
+          "scenario_tree_meta": {
+            "num_trees": 4,
+            "total_nodes": 14,
+            "trees": [
+              {
+                "leaf_prob_sum": 1.0,
+                "max_depth": 1,
+                "num_leaves": 2,
+                "num_nodes": 3,
+                "root_prob": 1.0,
+                "segment_lengths": [
+                  20,
+                  30
+                ],
+                "tree_index": 0
+              },
+              {
+                "leaf_prob_sum": 1.0,
+                "max_depth": 1,
+                "num_leaves": 1,
+                "num_nodes": 2,
+                "root_prob": 1.0,
+                "segment_lengths": [
+                  18,
+                  32
+                ],
+                "tree_index": 1
+              },
+              {
+                "leaf_prob_sum": 1.0,
+                "max_depth": 1,
+                "num_leaves": 3,
+                "num_nodes": 4,
+                "root_prob": 1.0,
+                "segment_lengths": [
+                  18,
+                  32
+                ],
+                "tree_index": 2
+              },
+              {
+                "leaf_prob_sum": 1.0,
+                "max_depth": 1,
+                "num_leaves": 4,
+                "num_nodes": 5,
+                "root_prob": 1.0,
+                "segment_lengths": [
+                  18,
+                  32
+                ],
+                "tree_index": 3
+              }
+            ]
+          },
+          "sim_time": 4.000000000000003,
+          "traj_tree_meta": {
+            "first_step_control": [
+              0.020440831780433655,
+              -0.021364986896514893
+            ],
+            "max_depth": 25,
+            "num_leaves": 4,
+            "num_nodes": 53,
+            "selected_traj_idx": 3
+          }
+        },
+        {
+          "files": {
+            "prediction_json": "demo_2_frame_040_prediction.json",
+            "prediction_npz": "demo_2_frame_040_prediction.npz",
+            "scenario_tree_json": "demo_2_frame_040_scenario_tree.json",
+            "scenario_tree_npz": "demo_2_frame_040_scenario_tree.npz",
+            "traj_tree_json": "demo_2_frame_040_traj_tree.json",
+            "traj_tree_npz": "demo_2_frame_040_traj_tree.npz"
+          },
+          "plan_index": 40,
+          "prediction_meta": {
+            "actor_count": 36,
+            "actor_ids": [
+              "AV",
+              "199535",
+              "199299",
+              "199358",
+              "199436",
+              "199437",
+              "199456",
+              "199474",
+              "199476",
+              "199217",
+              "199325",
+              "199448",
+              "199489",
+              "199559",
+              "199255",
+              "199361",
+              "199446",
+              "199449",
+              "199479",
+              "199490",
+              "199495",
+              "199501",
+              "199505",
+              "199522",
+              "199547",
+              "199228",
+              "199273",
+              "199573",
+              "199584",
+              "199582",
+              "199599",
+              "199612",
+              "199615",
+              "199635",
+              "199648",
+              "199652"
+            ],
+            "num_modes": 6,
+            "pred_len": 60
+          },
+          "role": "mid_late",
+          "scenario_tree_meta": {
+            "num_trees": 3,
+            "total_nodes": 11,
+            "trees": [
+              {
+                "leaf_prob_sum": 1.0,
+                "max_depth": 1,
+                "num_leaves": 3,
+                "num_nodes": 4,
+                "root_prob": 1.0,
+                "segment_lengths": [
+                  20,
+                  30
+                ],
+                "tree_index": 0
+              },
+              {
+                "leaf_prob_sum": 1.0,
+                "max_depth": 1,
+                "num_leaves": 1,
+                "num_nodes": 2,
+                "root_prob": 1.0,
+                "segment_lengths": [
+                  20,
+                  30
+                ],
+                "tree_index": 1
+              },
+              {
+                "leaf_prob_sum": 1.0,
+                "max_depth": 1,
+                "num_leaves": 4,
+                "num_nodes": 5,
+                "root_prob": 1.0,
+                "segment_lengths": [
+                  22,
+                  28
+                ],
+                "tree_index": 2
+              }
+            ]
+          },
+          "sim_time": 7.999999999999917,
+          "traj_tree_meta": {
+            "first_step_control": [
+              0.25316208600997925,
+              -0.01330969575792551
+            ],
+            "max_depth": 25,
+            "num_leaves": 4,
+            "num_nodes": 59,
+            "selected_traj_idx": 2
+          }
+        }
+      ],
+      "seq_id": "f4eaa49a-74a1-4829-81b2-052a650878c3",
+      "success_count": 60,
+      "timing": {
+        "aime_s": {
+          "count": 60,
+          "max": 1.3039330879983027,
+          "mean": 0.8934432834015752,
+          "min": 0.6073682440037373,
+          "p50": 0.8225610054942081,
+          "p95": 1.245888475891843,
+          "p99": 1.3032864798638912
+        },
+        "ilqr_s": {
+          "count": 60,
+          "max": 14.660018100999878,
+          "mean": 6.439472918632479,
+          "min": 2.068517970998073,
+          "p50": 5.646891055992455,
+          "p95": 11.987284448357236,
+          "p99": 13.829523018441973
+        },
+        "plan_total_s": {
+          "count": 60,
+          "max": 15.838647916985792,
+          "mean": 7.342692063900176,
+          "min": 2.749179336009547,
+          "p50": 6.471691709499282,
+          "p95": 13.241029136849825,
+          "p99": 15.056909265052523
+        }
+      },
+      "torch_cuda_available": true,
+      "total_runtime_s": 440.8054183790082,
+      "use_cuda_config": true
+    },
+    "demo_3": {
+      "actual_sim_steps": 500,
+      "agent_plan_exceptions": [],
+      "config": "/home/xfyai/workspace/projects/.worktrees/MIND/m0-baseline/configs/demo_3.json",
+      "demo": "demo_3",
+      "device": "cuda:0",
+      "early_termination": false,
+      "early_termination_reason": "max_steps_reached",
+      "early_termination_reason_detail": [],
+      "ego": {
+        "accel_max_mps2": 0.42699543263292267,
+        "accel_min_mps2": -1.4296335029160487,
+        "enabled_speed_max_mps": 9.793925834486013,
+        "enabled_speed_min_mps": 6.641277885776527,
+        "enabled_step_count": 500,
+        "mileage_m": 73.91666962105003,
+        "recorded_step_count": 500,
+        "speed_max_mps": 9.793925834486013,
+        "speed_min_mps": 6.641277885776527,
+        "steering_max_rad": 0.02335328151662103,
+        "steering_min_rad": -0.17373142733517452
+      },
+      "failure_count": 0,
+      "failure_reasons": [],
+      "max_steps_requested": 500,
+      "plan_calls": 100,
+      "planner_plan_records": 100,
+      "prediction": {
+        "prediction_calls_per_plan_mean": 2.0,
+        "root_actor_count_max": 16,
+        "root_actor_count_mean": 10.62,
+        "root_actor_count_min": 7,
+        "root_predictions": 100,
+        "total_predict_scenes_calls": 200
+      },
+      "safety": {
+        "collision_distance_thresholds_m": [
+          2.0,
+          1.0
+        ],
+        "collision_frames_lt_1m": 0,
+        "collision_frames_lt_2m": 0,
+        "collision_pair_steps_lt_1m": 0,
+        "collision_pair_steps_lt_2m": 0,
+        "min_center_distance_info": {
+          "exo_id": "69866",
+          "sim_step": 41,
+          "sim_time": 0.8200000000000001
+        },
+        "min_center_distance_m": 3.044941466377063,
+        "valid_external_participant_count": 15,
+        "valid_external_participant_ids": [
+          "69866",
+          "69894",
+          "69904",
+          "69905",
+          "69907",
+          "69916",
+          "69918",
+          "69920",
+          "69921",
+          "69930",
+          "69931",
+          "69932",
+          "69934",
+          "69936",
+          "69941"
+        ]
+      },
+      "scenario_tree": {
+        "candidate_tree_count_max": 6,
+        "candidate_tree_count_mean": 2.88,
+        "leaf_prob_sum_max": 1.0000000000000002,
+        "leaf_prob_sum_mean": 1.0,
+        "leaf_prob_sum_min": 0.9999999999999999,
+        "segment_lengths": [
+          10,
+          12,
+          14,
+          16,
+          18,
+          20,
+          22,
+          24,
+          26,
+          28,
+          30,
+          32,
+          34,
+          36,
+          38,
+          40,
+          50
+        ],
+        "tree_depth_max": 1,
+        "tree_leaf_count_max": 6,
+        "tree_node_count_max": 7,
+        "tree_node_count_mean": 3.1979166666666665
+      },
+      "selected_frames": [
+        {
+          "files": {
+            "prediction_json": "demo_3_frame_000_prediction.json",
+            "prediction_npz": "demo_3_frame_000_prediction.npz",
+            "scenario_tree_json": "demo_3_frame_000_scenario_tree.json",
+            "scenario_tree_npz": "demo_3_frame_000_scenario_tree.npz",
+            "traj_tree_json": "demo_3_frame_000_traj_tree.json",
+            "traj_tree_npz": "demo_3_frame_000_traj_tree.npz"
+          },
+          "plan_index": 0,
+          "prediction_meta": {
+            "actor_count": 10,
+            "actor_ids": [
+              "AV",
+              "69918",
+              "69921",
+              "69920",
+              "69866",
+              "69894",
+              "69904",
+              "69905",
+              "69907",
+              "69916"
+            ],
+            "num_modes": 6,
+            "pred_len": 60
+          },
+          "role": "enable_initial",
+          "scenario_tree_meta": {
+            "num_trees": 3,
+            "total_nodes": 4,
+            "trees": [
+              {
+                "leaf_prob_sum": 1.0,
+                "max_depth": 0,
+                "num_leaves": 1,
+                "num_nodes": 1,
+                "root_prob": 1.0,
+                "segment_lengths": [
+                  50
+                ],
+                "tree_index": 0
+              },
+              {
+                "leaf_prob_sum": 1.0,
+                "max_depth": 1,
+                "num_leaves": 1,
+                "num_nodes": 2,
+                "root_prob": 1.0,
+                "segment_lengths": [
+                  10,
+                  40
+                ],
+                "tree_index": 1
+              },
+              {
+                "leaf_prob_sum": 1.0,
+                "max_depth": 0,
+                "num_leaves": 1,
+                "num_nodes": 1,
+                "root_prob": 1.0,
+                "segment_lengths": [
+                  50
+                ],
+                "tree_index": 2
+              }
+            ]
+          },
+          "sim_time": 0.0,
+          "traj_tree_meta": {
+            "first_step_control": [
+              -0.7806980013847351,
+              0.000365172338206321
+            ],
+            "max_depth": 25,
+            "num_leaves": 1,
+            "num_nodes": 26,
+            "selected_traj_idx": 0
+          }
+        },
+        {
+          "files": {
+            "prediction_json": "demo_3_frame_046_prediction.json",
+            "prediction_npz": "demo_3_frame_046_prediction.npz",
+            "scenario_tree_json": "demo_3_frame_046_scenario_tree.json",
+            "scenario_tree_npz": "demo_3_frame_046_scenario_tree.npz",
+            "traj_tree_json": "demo_3_frame_046_traj_tree.json",
+            "traj_tree_npz": "demo_3_frame_046_traj_tree.npz"
+          },
+          "plan_index": 46,
+          "prediction_meta": {
+            "actor_count": 16,
+            "actor_ids": [
+              "AV",
+              "69918",
+              "69921",
+              "69920",
+              "69866",
+              "69894",
+              "69904",
+              "69905",
+              "69907",
+              "69916",
+              "69930",
+              "69931",
+              "69932",
+              "69934",
+              "69936",
+              "69941"
+            ],
+            "num_modes": 6,
+            "pred_len": 60
+          },
+          "role": "interaction_dense",
+          "scenario_tree_meta": {
+            "num_trees": 2,
+            "total_nodes": 6,
+            "trees": [
+              {
+                "leaf_prob_sum": 1.0,
+                "max_depth": 1,
+                "num_leaves": 3,
+                "num_nodes": 4,
+                "root_prob": 1.0,
+                "segment_lengths": [
+                  24,
+                  26
+                ],
+                "tree_index": 0
+              },
+              {
+                "leaf_prob_sum": 1.0,
+                "max_depth": 1,
+                "num_leaves": 1,
+                "num_nodes": 2,
+                "root_prob": 1.0,
+                "segment_lengths": [
+                  20,
+                  30
+                ],
+                "tree_index": 1
+              }
+            ]
+          },
+          "sim_time": 4.59999999999999,
+          "traj_tree_meta": {
+            "first_step_control": [
+              -0.06406839191913605,
+              -0.15515972673892975
+            ],
+            "max_depth": 25,
+            "num_leaves": 3,
+            "num_nodes": 50,
+            "selected_traj_idx": 0
+          }
+        }
+      ],
+      "seq_id": "08a8b0c9-f93f-4ade-bcaa-e5348aeca381",
+      "success_count": 100,
+      "timing": {
+        "aime_s": {
+          "count": 100,
+          "max": 1.0800767760083545,
+          "mean": 0.5748352282197448,
+          "min": 0.3964375170035055,
+          "p50": 0.5370119215003797,
+          "p95": 0.8252188999438658,
+          "p99": 0.9929973986708506
+        },
+        "ilqr_s": {
+          "count": 100,
+          "max": 11.474292759012314,
+          "mean": 3.7649987445221633,
+          "min": 1.1953991780028446,
+          "p50": 3.3870759774872568,
+          "p95": 7.636236171819471,
+          "p99": 10.689068545726045
+        },
+        "plan_total_s": {
+          "count": 100,
+          "max": 12.483081909987959,
+          "mean": 4.3469470215291945,
+          "min": 1.6038985950144706,
+          "p50": 3.9478616069973214,
+          "p95": 8.464543735751793,
+          "p99": 11.666971606415904
+        }
+      },
+      "torch_cuda_available": true,
+      "total_runtime_s": 434.8009741440037,
+      "use_cuda_config": true
+    },
+    "demo_4": {
+      "actual_sim_steps": 500,
+      "agent_plan_exceptions": [],
+      "config": "/home/xfyai/workspace/projects/.worktrees/MIND/m0-baseline/configs/demo_4.json",
+      "demo": "demo_4",
+      "device": "cuda:0",
+      "early_termination": false,
+      "early_termination_reason": "max_steps_reached",
+      "early_termination_reason_detail": [],
+      "ego": {
+        "accel_max_mps2": 1.1256950502486656,
+        "accel_min_mps2": 0.3182911210461228,
+        "enabled_speed_max_mps": 6.262786816689656,
+        "enabled_speed_min_mps": 1.608832048045007,
+        "enabled_step_count": 300,
+        "mileage_m": 30.646560311978387,
+        "recorded_step_count": 500,
+        "speed_max_mps": 6.262786816689656,
+        "speed_min_mps": 0.24685409665107727,
+        "steering_max_rad": 0.005167961273397313,
+        "steering_min_rad": -0.031049534222058316
+      },
+      "failure_count": 0,
+      "failure_reasons": [],
+      "max_steps_requested": 500,
+      "plan_calls": 60,
+      "planner_plan_records": 60,
+      "prediction": {
+        "prediction_calls_per_plan_mean": 2.0,
+        "root_actor_count_max": 29,
+        "root_actor_count_mean": 22.816666666666666,
+        "root_actor_count_min": 14,
+        "root_predictions": 60,
+        "total_predict_scenes_calls": 120
+      },
+      "safety": {
+        "collision_distance_thresholds_m": [
+          2.0,
+          1.0
+        ],
+        "collision_frames_lt_1m": 0,
+        "collision_frames_lt_2m": 0,
+        "collision_pair_steps_lt_1m": 0,
+        "collision_pair_steps_lt_2m": 0,
+        "min_center_distance_info": {
+          "exo_id": "29782",
+          "sim_step": 434,
+          "sim_time": 8.68
+        },
+        "min_center_distance_m": 3.058053873923454,
+        "valid_external_participant_count": 28,
+        "valid_external_participant_ids": [
+          "29583",
+          "29602",
+          "29619",
+          "29766",
+          "29780",
+          "29782",
+          "29808",
+          "29850",
+          "29853",
+          "29860",
+          "29891",
+          "29910",
+          "29921",
+          "29931",
+          "29935",
+          "29936",
+          "29938",
+          "29955",
+          "29961",
+          "29963",
+          "29966",
+          "29968",
+          "29969",
+          "29970",
+          "29975",
+          "29982",
+          "29991",
+          "29995"
+        ]
+      },
+      "scenario_tree": {
+        "candidate_tree_count_max": 5,
+        "candidate_tree_count_mean": 3.066666666666667,
+        "leaf_prob_sum_max": 1.0,
+        "leaf_prob_sum_mean": 1.0,
+        "leaf_prob_sum_min": 0.9999999999999999,
+        "segment_lengths": [
+          12,
+          14,
+          16,
+          18,
+          20,
+          22,
+          28,
+          30,
+          32,
+          34,
+          36,
+          38
+        ],
+        "tree_depth_max": 1,
+        "tree_leaf_count_max": 6,
+        "tree_node_count_max": 7,
+        "tree_node_count_mean": 3.5815217391304346
+      },
+      "selected_frames": [
+        {
+          "files": {
+            "prediction_json": "demo_4_frame_000_prediction.json",
+            "prediction_npz": "demo_4_frame_000_prediction.npz",
+            "scenario_tree_json": "demo_4_frame_000_scenario_tree.json",
+            "scenario_tree_npz": "demo_4_frame_000_scenario_tree.npz",
+            "traj_tree_json": "demo_4_frame_000_traj_tree.json",
+            "traj_tree_npz": "demo_4_frame_000_traj_tree.npz"
+          },
+          "plan_index": 0,
+          "prediction_meta": {
+            "actor_count": 26,
+            "actor_ids": [
+              "AV",
+              "29782",
+              "29619",
+              "29910",
+              "29938",
+              "29766",
+              "29780",
+              "29853",
+              "29860",
+              "29935",
+              "29583",
+              "29602",
+              "29808",
+              "29850",
+              "29891",
+              "29921",
+              "29931",
+              "29936",
+              "29955",
+              "29961",
+              "29963",
+              "29966",
+              "29968",
+              "29969",
+              "29970",
+              "29975"
+            ],
+            "num_modes": 6,
+            "pred_len": 60
+          },
+          "role": "enable_initial",
+          "scenario_tree_meta": {
+            "num_trees": 4,
+            "total_nodes": 15,
+            "trees": [
+              {
+                "leaf_prob_sum": 1.0,
+                "max_depth": 1,
+                "num_leaves": 3,
+                "num_nodes": 4,
+                "root_prob": 1.0,
+                "segment_lengths": [
+                  20,
+                  30
+                ],
+                "tree_index": 0
+              },
+              {
+                "leaf_prob_sum": 1.0,
+                "max_depth": 1,
+                "num_leaves": 5,
+                "num_nodes": 6,
+                "root_prob": 1.0,
+                "segment_lengths": [
+                  16,
+                  34
+                ],
+                "tree_index": 1
+              },
+              {
+                "leaf_prob_sum": 1.0,
+                "max_depth": 1,
+                "num_leaves": 1,
+                "num_nodes": 2,
+                "root_prob": 1.0,
+                "segment_lengths": [
+                  14,
+                  36
+                ],
+                "tree_index": 2
+              },
+              {
+                "leaf_prob_sum": 1.0,
+                "max_depth": 1,
+                "num_leaves": 2,
+                "num_nodes": 3,
+                "root_prob": 1.0,
+                "segment_lengths": [
+                  20,
+                  30
+                ],
+                "tree_index": 3
+              }
+            ]
+          },
+          "sim_time": 4.000000000000003,
+          "traj_tree_meta": {
+            "first_step_control": [
+              0.3182911276817322,
+              0.0006953923730179667
+            ],
+            "max_depth": 25,
+            "num_leaves": 5,
+            "num_nodes": 58,
+            "selected_traj_idx": 1
+          }
+        },
+        {
+          "files": {
+            "prediction_json": "demo_4_frame_040_prediction.json",
+            "prediction_npz": "demo_4_frame_040_prediction.npz",
+            "scenario_tree_json": "demo_4_frame_040_scenario_tree.json",
+            "scenario_tree_npz": "demo_4_frame_040_scenario_tree.npz",
+            "traj_tree_json": "demo_4_frame_040_traj_tree.json",
+            "traj_tree_npz": "demo_4_frame_040_traj_tree.npz"
+          },
+          "plan_index": 40,
+          "prediction_meta": {
+            "actor_count": 20,
+            "actor_ids": [
+              "AV",
+              "29782",
+              "29619",
+              "29910",
+              "29938",
+              "29766",
+              "29780",
+              "29853",
+              "29860",
+              "29935",
+              "29583",
+              "29602",
+              "29808",
+              "29850",
+              "29891",
+              "29921",
+              "29936",
+              "29955",
+              "29963",
+              "29975"
+            ],
+            "num_modes": 6,
+            "pred_len": 60
+          },
+          "role": "mid_late",
+          "scenario_tree_meta": {
+            "num_trees": 3,
+            "total_nodes": 12,
+            "trees": [
+              {
+                "leaf_prob_sum": 1.0,
+                "max_depth": 1,
+                "num_leaves": 1,
+                "num_nodes": 2,
+                "root_prob": 1.0,
+                "segment_lengths": [
+                  18,
+                  32
+                ],
+                "tree_index": 0
+              },
+              {
+                "leaf_prob_sum": 1.0,
+                "max_depth": 1,
+                "num_leaves": 3,
+                "num_nodes": 4,
+                "root_prob": 1.0,
+                "segment_lengths": [
+                  18,
+                  32
+                ],
+                "tree_index": 1
+              },
+              {
+                "leaf_prob_sum": 1.0,
+                "max_depth": 1,
+                "num_leaves": 5,
+                "num_nodes": 6,
+                "root_prob": 1.0,
+                "segment_lengths": [
+                  16,
+                  34
+                ],
+                "tree_index": 2
+              }
+            ]
+          },
+          "sim_time": 7.999999999999917,
+          "traj_tree_meta": {
+            "first_step_control": [
+              0.71656334400177,
+              0.0007193053606897593
+            ],
+            "max_depth": 25,
+            "num_leaves": 5,
+            "num_nodes": 58,
+            "selected_traj_idx": 2
+          }
+        }
+      ],
+      "seq_id": "624a047f-598b-4d2f-ba4b-27e6699896dc",
+      "success_count": 60,
+      "timing": {
+        "aime_s": {
+          "count": 60,
+          "max": 1.0644704809965333,
+          "mean": 0.7230432925335966,
+          "min": 0.5358804440038512,
+          "p50": 0.7113605899940012,
+          "p95": 1.0022180281092006,
+          "p99": 1.0439999477917443
+        },
+        "ilqr_s": {
+          "count": 60,
+          "max": 7.734026783989975,
+          "mean": 3.8658438222827196,
+          "min": 1.4273026089940686,
+          "p50": 3.6637114055120037,
+          "p95": 6.835522008058613,
+          "p99": 7.632675093075667
+        },
+        "plan_total_s": {
+          "count": 60,
+          "max": 8.653421707000234,
+          "mean": 4.596356233781747,
+          "min": 1.968281356006628,
+          "p50": 4.414421754001523,
+          "p95": 7.867974752790176,
+          "p99": 8.64475816587481
+        }
+      },
+      "torch_cuda_available": true,
+      "total_runtime_s": 275.895765623005,
+      "use_cuda_config": true
+    }
+  },
+  "environment": {
+    "av2": "0.2.1",
+    "cuda_available": true,
+    "cuda_device_count": 1,
+    "cuda_device_name": "NVIDIA GeForce RTX 3080 Ti",
+    "executable": "/home/xfyai/miniforge3/envs/pinn-contact-active/bin/python",
+    "git_branch": "m0/legacy-baseline",
+    "git_commit": "3f0524235d5156273f68f9df70abc16e12e2f206",
+    "git_main_commit": "9f2666c26549eb480c68e31cba2597f02bce1d52",
+    "numpy": "1.21.5",
+    "python": "3.10.17",
+    "python_full": "3.10.17 | packaged by conda-forge | (main, Apr 10 2025, 22:19:12) [GCC 13.3.0]",
+    "shapely": "2.0.6",
+    "theano": "1.0.5",
+    "torch": "2.1.1+cu121"
+  },
+  "fixtures_manifest": [
+    {
+      "demo": "demo_1",
+      "kind": "prediction_npz",
+      "path": "demo_1_frame_000_prediction.npz",
+      "plan_index": 0,
+      "role": "enable_initial",
+      "size_bytes": 356140
+    },
+    {
+      "demo": "demo_1",
+      "kind": "prediction_json",
+      "path": "demo_1_frame_000_prediction.json",
+      "plan_index": 0,
+      "role": "enable_initial",
+      "size_bytes": 2277
+    },
+    {
+      "demo": "demo_1",
+      "kind": "scenario_tree_npz",
+      "path": "demo_1_frame_000_scenario_tree.npz",
+      "plan_index": 0,
+      "role": "enable_initial",
+      "size_bytes": 82276
+    },
+    {
+      "demo": "demo_1",
+      "kind": "scenario_tree_json",
+      "path": "demo_1_frame_000_scenario_tree.json",
+      "plan_index": 0,
+      "role": "enable_initial",
+      "size_bytes": 8483
+    },
+    {
+      "demo": "demo_1",
+      "kind": "traj_tree_npz",
+      "path": "demo_1_frame_000_traj_tree.npz",
+      "plan_index": 0,
+      "role": "enable_initial",
+      "size_bytes": 2915
+    },
+    {
+      "demo": "demo_1",
+      "kind": "traj_tree_json",
+      "path": "demo_1_frame_000_traj_tree.json",
+      "plan_index": 0,
+      "role": "enable_initial",
+      "size_bytes": 7120
+    },
+    {
+      "demo": "demo_1",
+      "kind": "prediction_npz",
+      "path": "demo_1_frame_009_prediction.npz",
+      "plan_index": 9,
+      "role": "interaction_dense",
+      "size_bytes": 365091
+    },
+    {
+      "demo": "demo_1",
+      "kind": "prediction_json",
+      "path": "demo_1_frame_009_prediction.json",
+      "plan_index": 9,
+      "role": "interaction_dense",
+      "size_bytes": 2305
+    },
+    {
+      "demo": "demo_1",
+      "kind": "scenario_tree_npz",
+      "path": "demo_1_frame_009_scenario_tree.npz",
+      "plan_index": 9,
+      "role": "interaction_dense",
+      "size_bytes": 90826
+    },
+    {
+      "demo": "demo_1",
+      "kind": "scenario_tree_json",
+      "path": "demo_1_frame_009_scenario_tree.json",
+      "plan_index": 9,
+      "role": "interaction_dense",
+      "size_bytes": 9443
+    },
+    {
+      "demo": "demo_1",
+      "kind": "traj_tree_npz",
+      "path": "demo_1_frame_009_traj_tree.npz",
+      "plan_index": 9,
+      "role": "interaction_dense",
+      "size_bytes": 2373
+    },
+    {
+      "demo": "demo_1",
+      "kind": "traj_tree_json",
+      "path": "demo_1_frame_009_traj_tree.json",
+      "plan_index": 9,
+      "role": "interaction_dense",
+      "size_bytes": 5347
+    },
+    {
+      "demo": "demo_2",
+      "kind": "prediction_npz",
+      "path": "demo_2_frame_000_prediction.npz",
+      "plan_index": 0,
+      "role": "enable_initial",
+      "size_bytes": 364785
+    },
+    {
+      "demo": "demo_2",
+      "kind": "prediction_json",
+      "path": "demo_2_frame_000_prediction.json",
+      "plan_index": 0,
+      "role": "enable_initial",
+      "size_bytes": 2343
+    },
+    {
+      "demo": "demo_2",
+      "kind": "scenario_tree_npz",
+      "path": "demo_2_frame_000_scenario_tree.npz",
+      "plan_index": 0,
+      "role": "enable_initial",
+      "size_bytes": 99360
+    },
+    {
+      "demo": "demo_2",
+      "kind": "scenario_tree_json",
+      "path": "demo_2_frame_000_scenario_tree.json",
+      "plan_index": 0,
+      "role": "enable_initial",
+      "size_bytes": 10790
+    },
+    {
+      "demo": "demo_2",
+      "kind": "traj_tree_npz",
+      "path": "demo_2_frame_000_traj_tree.npz",
+      "plan_index": 0,
+      "role": "enable_initial",
+      "size_bytes": 3211
+    },
+    {
+      "demo": "demo_2",
+      "kind": "traj_tree_json",
+      "path": "demo_2_frame_000_traj_tree.json",
+      "plan_index": 0,
+      "role": "enable_initial",
+      "size_bytes": 8166
+    },
+    {
+      "demo": "demo_2",
+      "kind": "prediction_npz",
+      "path": "demo_2_frame_040_prediction.npz",
+      "plan_index": 40,
+      "role": "mid_late",
+      "size_bytes": 328872
+    },
+    {
+      "demo": "demo_2",
+      "kind": "prediction_json",
+      "path": "demo_2_frame_040_prediction.json",
+      "plan_index": 40,
+      "role": "mid_late",
+      "size_bytes": 2238
+    },
+    {
+      "demo": "demo_2",
+      "kind": "scenario_tree_npz",
+      "path": "demo_2_frame_040_scenario_tree.npz",
+      "plan_index": 40,
+      "role": "mid_late",
+      "size_bytes": 73692
+    },
+    {
+      "demo": "demo_2",
+      "kind": "scenario_tree_json",
+      "path": "demo_2_frame_040_scenario_tree.json",
+      "plan_index": 40,
+      "role": "mid_late",
+      "size_bytes": 8457
+    },
+    {
+      "demo": "demo_2",
+      "kind": "traj_tree_npz",
+      "path": "demo_2_frame_040_traj_tree.npz",
+      "plan_index": 40,
+      "role": "mid_late",
+      "size_bytes": 3215
+    },
+    {
+      "demo": "demo_2",
+      "kind": "traj_tree_json",
+      "path": "demo_2_frame_040_traj_tree.json",
+      "plan_index": 40,
+      "role": "mid_late",
+      "size_bytes": 9045
+    },
+    {
+      "demo": "demo_3",
+      "kind": "prediction_npz",
+      "path": "demo_3_frame_000_prediction.npz",
+      "plan_index": 0,
+      "role": "enable_initial",
+      "size_bytes": 94054
+    },
+    {
+      "demo": "demo_3",
+      "kind": "prediction_json",
+      "path": "demo_3_frame_000_prediction.json",
+      "plan_index": 0,
+      "role": "enable_initial",
+      "size_bytes": 1570
+    },
+    {
+      "demo": "demo_3",
+      "kind": "scenario_tree_npz",
+      "path": "demo_3_frame_000_scenario_tree.npz",
+      "plan_index": 0,
+      "role": "enable_initial",
+      "size_bytes": 18432
+    },
+    {
+      "demo": "demo_3",
+      "kind": "scenario_tree_json",
+      "path": "demo_3_frame_000_scenario_tree.json",
+      "plan_index": 0,
+      "role": "enable_initial",
+      "size_bytes": 3680
+    },
+    {
+      "demo": "demo_3",
+      "kind": "traj_tree_npz",
+      "path": "demo_3_frame_000_traj_tree.npz",
+      "plan_index": 0,
+      "role": "enable_initial",
+      "size_bytes": 2341
+    },
+    {
+      "demo": "demo_3",
+      "kind": "traj_tree_json",
+      "path": "demo_3_frame_000_traj_tree.json",
+      "plan_index": 0,
+      "role": "enable_initial",
+      "size_bytes": 4137
+    },
+    {
+      "demo": "demo_3",
+      "kind": "prediction_npz",
+      "path": "demo_3_frame_046_prediction.npz",
+      "plan_index": 46,
+      "role": "interaction_dense",
+      "size_bytes": 148632
+    },
+    {
+      "demo": "demo_3",
+      "kind": "prediction_json",
+      "path": "demo_3_frame_046_prediction.json",
+      "plan_index": 46,
+      "role": "interaction_dense",
+      "size_bytes": 1731
+    },
+    {
+      "demo": "demo_3",
+      "kind": "scenario_tree_npz",
+      "path": "demo_3_frame_046_scenario_tree.npz",
+      "plan_index": 46,
+      "role": "interaction_dense",
+      "size_bytes": 26334
+    },
+    {
+      "demo": "demo_3",
+      "kind": "scenario_tree_json",
+      "path": "demo_3_frame_046_scenario_tree.json",
+      "plan_index": 46,
+      "role": "interaction_dense",
+      "size_bytes": 4779
+    },
+    {
+      "demo": "demo_3",
+      "kind": "traj_tree_npz",
+      "path": "demo_3_frame_046_traj_tree.npz",
+      "plan_index": 46,
+      "role": "interaction_dense",
+      "size_bytes": 2874
+    },
+    {
+      "demo": "demo_3",
+      "kind": "traj_tree_json",
+      "path": "demo_3_frame_046_traj_tree.json",
+      "plan_index": 46,
+      "role": "interaction_dense",
+      "size_bytes": 7711
+    },
+    {
+      "demo": "demo_4",
+      "kind": "prediction_npz",
+      "path": "demo_4_frame_000_prediction.npz",
+      "plan_index": 0,
+      "role": "enable_initial",
+      "size_bytes": 238858
+    },
+    {
+      "demo": "demo_4",
+      "kind": "prediction_json",
+      "path": "demo_4_frame_000_prediction.json",
+      "plan_index": 0,
+      "role": "enable_initial",
+      "size_bytes": 1968
+    },
+    {
+      "demo": "demo_4",
+      "kind": "scenario_tree_npz",
+      "path": "demo_4_frame_000_scenario_tree.npz",
+      "plan_index": 0,
+      "role": "enable_initial",
+      "size_bytes": 77424
+    },
+    {
+      "demo": "demo_4",
+      "kind": "scenario_tree_json",
+      "path": "demo_4_frame_000_scenario_tree.json",
+      "plan_index": 0,
+      "role": "enable_initial",
+      "size_bytes": 11470
+    },
+    {
+      "demo": "demo_4",
+      "kind": "traj_tree_npz",
+      "path": "demo_4_frame_000_traj_tree.npz",
+      "plan_index": 0,
+      "role": "enable_initial",
+      "size_bytes": 3346
+    },
+    {
+      "demo": "demo_4",
+      "kind": "traj_tree_json",
+      "path": "demo_4_frame_000_traj_tree.json",
+      "plan_index": 0,
+      "role": "enable_initial",
+      "size_bytes": 8903
+    },
+    {
+      "demo": "demo_4",
+      "kind": "prediction_npz",
+      "path": "demo_4_frame_040_prediction.npz",
+      "plan_index": 40,
+      "role": "mid_late",
+      "size_bytes": 184898
+    },
+    {
+      "demo": "demo_4",
+      "kind": "prediction_json",
+      "path": "demo_4_frame_040_prediction.json",
+      "plan_index": 40,
+      "role": "mid_late",
+      "size_bytes": 1819
+    },
+    {
+      "demo": "demo_4",
+      "kind": "scenario_tree_npz",
+      "path": "demo_4_frame_040_scenario_tree.npz",
+      "plan_index": 40,
+      "role": "mid_late",
+      "size_bytes": 50184
+    },
+    {
+      "demo": "demo_4",
+      "kind": "scenario_tree_json",
+      "path": "demo_4_frame_040_scenario_tree.json",
+      "plan_index": 40,
+      "role": "mid_late",
+      "size_bytes": 9124
+    },
+    {
+      "demo": "demo_4",
+      "kind": "traj_tree_npz",
+      "path": "demo_4_frame_040_traj_tree.npz",
+      "plan_index": 40,
+      "role": "mid_late",
+      "size_bytes": 3360
+    },
+    {
+      "demo": "demo_4",
+      "kind": "traj_tree_json",
+      "path": "demo_4_frame_040_traj_tree.json",
+      "plan_index": 40,
+      "role": "mid_late",
+      "size_bytes": 8888
+    }
+  ],
+  "meta": {
+    "description": "Frozen legacy MIND (Prediction / AIME ScenarioTree / Tree-iLQR / closed-loop) baseline.",
+    "fixture_version": 1,
+    "fixtures_total_bytes": 2815913,
+    "generated_by": "baselines/legacy_mind/capture_baseline.py",
+    "git_branch": "m0/legacy-baseline",
+    "git_commit": "3f0524235d5156273f68f9df70abc16e12e2f206",
+    "git_main_commit": "9f2666c26549eb480c68e31cba2597f02bce1d52",
+    "phase": "M0",
+    "total_selected_frames": 8
+  }
+}

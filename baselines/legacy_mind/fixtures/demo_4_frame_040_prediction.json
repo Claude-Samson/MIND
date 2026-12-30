@@ -1,0 +1,135 @@
+{
+  "actor_categories": [
+    "av",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo"
+  ],
+  "actor_count": 20,
+  "actor_ids": [
+    "AV",
+    "29782",
+    "29619",
+    "29910",
+    "29938",
+    "29766",
+    "29780",
+    "29853",
+    "29860",
+    "29935",
+    "29583",
+    "29602",
+    "29808",
+    "29850",
+    "29891",
+    "29921",
+    "29936",
+    "29955",
+    "29963",
+    "29975"
+  ],
+  "arrays": {
+    "cls": {
+      "dtype": "float32",
+      "shape": [
+        1,
+        6
+      ]
+    },
+    "ego_ctrl": {
+      "dtype": "float32",
+      "shape": [
+        2
+      ]
+    },
+    "ego_state": {
+      "dtype": "float32",
+      "shape": [
+        4
+      ]
+    },
+    "gt_target_lane": {
+      "dtype": "float32",
+      "shape": [
+        20,
+        2
+      ]
+    },
+    "orig": {
+      "dtype": "float32",
+      "shape": [
+        2
+      ]
+    },
+    "reg": {
+      "dtype": "float32",
+      "shape": [
+        20,
+        6,
+        60,
+        5
+      ]
+    },
+    "rot": {
+      "dtype": "float32",
+      "shape": [
+        2,
+        2
+      ]
+    },
+    "target_lane": {
+      "dtype": "float32",
+      "shape": [
+        213,
+        2
+      ]
+    },
+    "trajs_ctrs": {
+      "dtype": "float32",
+      "shape": [
+        20,
+        2
+      ]
+    },
+    "trajs_vecs": {
+      "dtype": "float32",
+      "shape": [
+        20,
+        2
+      ]
+    },
+    "vel": {
+      "dtype": "float32",
+      "shape": [
+        20,
+        6,
+        60,
+        2
+      ]
+    }
+  },
+  "batch_size": 1,
+  "device": "cuda:0",
+  "num_modes": 6,
+  "plan_index": 40,
+  "pred_call_index": 0,
+  "pred_len": 60,
+  "role": "mid_late",
+  "sim_time": 7.999999999999917
+}

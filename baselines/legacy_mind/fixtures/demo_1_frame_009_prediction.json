@@ -1,0 +1,175 @@
+{
+  "actor_categories": [
+    "av",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo"
+  ],
+  "actor_count": 40,
+  "actor_ids": [
+    "AV",
+    "71783",
+    "71480",
+    "71605",
+    "71717",
+    "71733",
+    "71778",
+    "71813",
+    "71841",
+    "71844",
+    "71849",
+    "71325",
+    "71522",
+    "71652",
+    "71726",
+    "71792",
+    "71814",
+    "71877",
+    "71809",
+    "71826",
+    "71872",
+    "71889",
+    "71851",
+    "71893",
+    "71901",
+    "71902",
+    "71855",
+    "71920",
+    "71926",
+    "71928",
+    "71929",
+    "71935",
+    "71945",
+    "71944",
+    "71953",
+    "71960",
+    "71962",
+    "71965",
+    "71970",
+    "71990"
+  ],
+  "arrays": {
+    "cls": {
+      "dtype": "float32",
+      "shape": [
+        1,
+        6
+      ]
+    },
+    "ego_ctrl": {
+      "dtype": "float32",
+      "shape": [
+        2
+      ]
+    },
+    "ego_state": {
+      "dtype": "float32",
+      "shape": [
+        4
+      ]
+    },
+    "gt_target_lane": {
+      "dtype": "float32",
+      "shape": [
+        14,
+        2
+      ]
+    },
+    "orig": {
+      "dtype": "float32",
+      "shape": [
+        2
+      ]
+    },
+    "reg": {
+      "dtype": "float32",
+      "shape": [
+        40,
+        6,
+        60,
+        5
+      ]
+    },
+    "rot": {
+      "dtype": "float32",
+      "shape": [
+        2,
+        2
+      ]
+    },
+    "target_lane": {
+      "dtype": "float32",
+      "shape": [
+        155,
+        2
+      ]
+    },
+    "trajs_ctrs": {
+      "dtype": "float32",
+      "shape": [
+        40,
+        2
+      ]
+    },
+    "trajs_vecs": {
+      "dtype": "float32",
+      "shape": [
+        40,
+        2
+      ]
+    },
+    "vel": {
+      "dtype": "float32",
+      "shape": [
+        40,
+        6,
+        60,
+        2
+      ]
+    }
+  },
+  "batch_size": 1,
+  "device": "cpu",
+  "num_modes": 6,
+  "plan_index": 9,
+  "pred_call_index": 0,
+  "pred_len": 60,
+  "role": "interaction_dense",
+  "sim_time": 4.8999999999999835
+}

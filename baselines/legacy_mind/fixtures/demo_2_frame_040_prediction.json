@@ -1,0 +1,167 @@
+{
+  "actor_categories": [
+    "av",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo",
+    "exo"
+  ],
+  "actor_count": 36,
+  "actor_ids": [
+    "AV",
+    "199535",
+    "199299",
+    "199358",
+    "199436",
+    "199437",
+    "199456",
+    "199474",
+    "199476",
+    "199217",
+    "199325",
+    "199448",
+    "199489",
+    "199559",
+    "199255",
+    "199361",
+    "199446",
+    "199449",
+    "199479",
+    "199490",
+    "199495",
+    "199501",
+    "199505",
+    "199522",
+    "199547",
+    "199228",
+    "199273",
+    "199573",
+    "199584",
+    "199582",
+    "199599",
+    "199612",
+    "199615",
+    "199635",
+    "199648",
+    "199652"
+  ],
+  "arrays": {
+    "cls": {
+      "dtype": "float32",
+      "shape": [
+        1,
+        6
+      ]
+    },
+    "ego_ctrl": {
+      "dtype": "float32",
+      "shape": [
+        2
+      ]
+    },
+    "ego_state": {
+      "dtype": "float32",
+      "shape": [
+        4
+      ]
+    },
+    "gt_target_lane": {
+      "dtype": "float32",
+      "shape": [
+        15,
+        2
+      ]
+    },
+    "orig": {
+      "dtype": "float32",
+      "shape": [
+        2
+      ]
+    },
+    "reg": {
+      "dtype": "float32",
+      "shape": [
+        36,
+        6,
+        60,
+        5
+      ]
+    },
+    "rot": {
+      "dtype": "float32",
+      "shape": [
+        2,
+        2
+      ]
+    },
+    "target_lane": {
+      "dtype": "float32",
+      "shape": [
+        183,
+        2
+      ]
+    },
+    "trajs_ctrs": {
+      "dtype": "float32",
+      "shape": [
+        36,
+        2
+      ]
+    },
+    "trajs_vecs": {
+      "dtype": "float32",
+      "shape": [
+        36,
+        2
+      ]
+    },
+    "vel": {
+      "dtype": "float32",
+      "shape": [
+        36,
+        6,
+        60,
+        2
+      ]
+    }
+  },
+  "batch_size": 1,
+  "device": "cuda:0",
+  "num_modes": 6,
+  "plan_index": 40,
+  "pred_call_index": 0,
+  "pred_len": 60,
+  "role": "mid_late",
+  "sim_time": 7.999999999999917
+}

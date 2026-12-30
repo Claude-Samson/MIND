@@ -1,0 +1,390 @@
+{
+  "num_trees": 3,
+  "plan_index": 40,
+  "role": "mid_late",
+  "sim_time": 7.999999999999917,
+  "total_nodes": 11,
+  "trees": [
+    {
+      "leaf_prob_sum": 1.0,
+      "max_depth": 1,
+      "max_segment_length": 30,
+      "min_segment_length": 20,
+      "node_entries": [
+        {
+          "arrays": {
+            "covs": "node_0_covs",
+            "tgt_pts": "node_0_tgt_pts",
+            "trajs": "node_0_trajs"
+          },
+          "children_keys": [
+            "1_0_1",
+            "1_0_2",
+            "1_0_5"
+          ],
+          "covs_shape": [
+            36,
+            30,
+            1
+          ],
+          "depth": 0,
+          "global_index": 0,
+          "is_leaf": false,
+          "key": "0_0_4",
+          "parent_key": null,
+          "parent_local_index": -1,
+          "prob": 1.0,
+          "tgt_pts_shape": [
+            11,
+            2
+          ],
+          "trajs_shape": [
+            36,
+            30,
+            2
+          ]
+        },
+        {
+          "arrays": {
+            "covs": "node_1_covs",
+            "tgt_pts": "node_1_tgt_pts",
+            "trajs": "node_1_trajs"
+          },
+          "children_keys": [],
+          "covs_shape": [
+            36,
+            20,
+            1
+          ],
+          "depth": 1,
+          "global_index": 1,
+          "is_leaf": true,
+          "key": "1_0_1",
+          "parent_key": "0_0_4",
+          "parent_local_index": 0,
+          "prob": 0.6637590474399899,
+          "tgt_pts_shape": [
+            11,
+            2
+          ],
+          "trajs_shape": [
+            36,
+            20,
+            2
+          ]
+        },
+        {
+          "arrays": {
+            "covs": "node_2_covs",
+            "tgt_pts": "node_2_tgt_pts",
+            "trajs": "node_2_trajs"
+          },
+          "children_keys": [],
+          "covs_shape": [
+            36,
+            20,
+            1
+          ],
+          "depth": 1,
+          "global_index": 2,
+          "is_leaf": true,
+          "key": "1_0_2",
+          "parent_key": "0_0_4",
+          "parent_local_index": 0,
+          "prob": 0.241951726383156,
+          "tgt_pts_shape": [
+            11,
+            2
+          ],
+          "trajs_shape": [
+            36,
+            20,
+            2
+          ]
+        },
+        {
+          "arrays": {
+            "covs": "node_3_covs",
+            "tgt_pts": "node_3_tgt_pts",
+            "trajs": "node_3_trajs"
+          },
+          "children_keys": [],
+          "covs_shape": [
+            36,
+            20,
+            1
+          ],
+          "depth": 1,
+          "global_index": 3,
+          "is_leaf": true,
+          "key": "1_0_5",
+          "parent_key": "0_0_4",
+          "parent_local_index": 0,
+          "prob": 0.0942892261768541,
+          "tgt_pts_shape": [
+            11,
+            2
+          ],
+          "trajs_shape": [
+            36,
+            20,
+            2
+          ]
+        }
+      ],
+      "node_prob_sum": 2.0,
+      "num_leaves": 3,
+      "num_nodes": 4,
+      "root_prob": 1.0,
+      "segment_lengths": [
+        20,
+        30
+      ],
+      "tree_index": 0
+    },
+    {
+      "leaf_prob_sum": 1.0,
+      "max_depth": 1,
+      "max_segment_length": 30,
+      "min_segment_length": 20,
+      "node_entries": [
+        {
+          "arrays": {
+            "covs": "node_4_covs",
+            "tgt_pts": "node_4_tgt_pts",
+            "trajs": "node_4_trajs"
+          },
+          "children_keys": [
+            "1_1_4"
+          ],
+          "covs_shape": [
+            36,
+            30,
+            1
+          ],
+          "depth": 0,
+          "global_index": 4,
+          "is_leaf": false,
+          "key": "0_0_1",
+          "parent_key": null,
+          "parent_local_index": -1,
+          "prob": 1.0,
+          "tgt_pts_shape": [
+            11,
+            2
+          ],
+          "trajs_shape": [
+            36,
+            30,
+            2
+          ]
+        },
+        {
+          "arrays": {
+            "covs": "node_5_covs",
+            "tgt_pts": "node_5_tgt_pts",
+            "trajs": "node_5_trajs"
+          },
+          "children_keys": [],
+          "covs_shape": [
+            36,
+            20,
+            1
+          ],
+          "depth": 1,
+          "global_index": 5,
+          "is_leaf": true,
+          "key": "1_1_4",
+          "parent_key": "0_0_1",
+          "parent_local_index": 0,
+          "prob": 1.0,
+          "tgt_pts_shape": [
+            11,
+            2
+          ],
+          "trajs_shape": [
+            36,
+            20,
+            2
+          ]
+        }
+      ],
+      "node_prob_sum": 2.0,
+      "num_leaves": 1,
+      "num_nodes": 2,
+      "root_prob": 1.0,
+      "segment_lengths": [
+        20,
+        30
+      ],
+      "tree_index": 1
+    },
+    {
+      "leaf_prob_sum": 1.0,
+      "max_depth": 1,
+      "max_segment_length": 28,
+      "min_segment_length": 22,
+      "node_entries": [
+        {
+          "arrays": {
+            "covs": "node_6_covs",
+            "tgt_pts": "node_6_tgt_pts",
+            "trajs": "node_6_trajs"
+          },
+          "children_keys": [
+            "1_2_1",
+            "1_2_4",
+            "1_2_0",
+            "1_2_5"
+          ],
+          "covs_shape": [
+            36,
+            28,
+            1
+          ],
+          "depth": 0,
+          "global_index": 6,
+          "is_leaf": false,
+          "key": "0_0_3",
+          "parent_key": null,
+          "parent_local_index": -1,
+          "prob": 1.0,
+          "tgt_pts_shape": [
+            11,
+            2
+          ],
+          "trajs_shape": [
+            36,
+            28,
+            2
+          ]
+        },
+        {
+          "arrays": {
+            "covs": "node_7_covs",
+            "tgt_pts": "node_7_tgt_pts",
+            "trajs": "node_7_trajs"
+          },
+          "children_keys": [],
+          "covs_shape": [
+            36,
+            22,
+            1
+          ],
+          "depth": 1,
+          "global_index": 7,
+          "is_leaf": true,
+          "key": "1_2_1",
+          "parent_key": "0_0_3",
+          "parent_local_index": 0,
+          "prob": 0.36017415178704654,
+          "tgt_pts_shape": [
+            11,
+            2
+          ],
+          "trajs_shape": [
+            36,
+            22,
+            2
+          ]
+        },
+        {
+          "arrays": {
+            "covs": "node_8_covs",
+            "tgt_pts": "node_8_tgt_pts",
+            "trajs": "node_8_trajs"
+          },
+          "children_keys": [],
+          "covs_shape": [
+            36,
+            22,
+            1
+          ],
+          "depth": 1,
+          "global_index": 8,
+          "is_leaf": true,
+          "key": "1_2_4",
+          "parent_key": "0_0_3",
+          "parent_local_index": 0,
+          "prob": 0.3144163629601,
+          "tgt_pts_shape": [
+            11,
+            2
+          ],
+          "trajs_shape": [
+            36,
+            22,
+            2
+          ]
+        },
+        {
+          "arrays": {
+            "covs": "node_9_covs",
+            "tgt_pts": "node_9_tgt_pts",
+            "trajs": "node_9_trajs"
+          },
+          "children_keys": [],
+          "covs_shape": [
+            36,
+            22,
+            1
+          ],
+          "depth": 1,
+          "global_index": 9,
+          "is_leaf": true,
+          "key": "1_2_0",
+          "parent_key": "0_0_3",
+          "parent_local_index": 0,
+          "prob": 0.1770094856895795,
+          "tgt_pts_shape": [
+            11,
+            2
+          ],
+          "trajs_shape": [
+            36,
+            22,
+            2
+          ]
+        },
+        {
+          "arrays": {
+            "covs": "node_10_covs",
+            "tgt_pts": "node_10_tgt_pts",
+            "trajs": "node_10_trajs"
+          },
+          "children_keys": [],
+          "covs_shape": [
+            36,
+            22,
+            1
+          ],
+          "depth": 1,
+          "global_index": 10,
+          "is_leaf": true,
+          "key": "1_2_5",
+          "parent_key": "0_0_3",
+          "parent_local_index": 0,
+          "prob": 0.14839999956327396,
+          "tgt_pts_shape": [
+            11,
+            2
+          ],
+          "trajs_shape": [
+            36,
+            22,
+            2
+          ]
+        }
+      ],
+      "node_prob_sum": 1.9999999999999998,
+      "num_leaves": 4,
+      "num_nodes": 5,
+      "root_prob": 1.0,
+      "segment_lengths": [
+        22,
+        28
+      ],
+      "tree_index": 2
+    }
+  ]
+}
