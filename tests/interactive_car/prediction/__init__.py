@@ -1,0 +1,1 @@
+"""Prediction contract tests."""
