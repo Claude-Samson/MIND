@@ -148,6 +148,11 @@ class InteractiveCarPlannerConfig:
             ),
             dynamic_obstacle_clearance_m=float(raw.get("dynamic_obstacle_clearance_m", 3.6)),
             max_rollout_pos_error_m=float(raw.get("max_rollout_pos_error_m", 0.8)),
+            alm_max_outer_iterations=int(raw.get("alm_max_outer_iterations", 2)),
+            alm_initial_rho=float(raw.get("alm_initial_rho", 600.0)),
+            alm_rho_scale=float(raw.get("alm_rho_scale", 3.0)),
+            alm_max_rho=float(raw.get("alm_max_rho", 50000.0)),
+            alm_polish_max_iterations=int(raw.get("alm_polish_max_iterations", 60)),
         )
 
         return cls(

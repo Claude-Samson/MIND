@@ -113,9 +113,48 @@ Existing Simulator / run_sim.py / ArgoAgentLoader (零改动)
 ## 5. 复现命令
 
 ```bash
-# 运行全部 73 项单元与集成测试（含原生 Simulator 闭环集成测试与核心源码零改动检查）
+# 编译可选 C++17 Tree-MINCO + L-BFGS 加速核心（无额外依赖，缺省自动回退纯 Python）
+bash planners/interactive_car/cpp/build.sh
+
+# 运行全部 76 项单元与集成测试（含 C++ 数值一致性、ALM 解析梯度、原生 Simulator 闭环集成与核心源码零改动检查）
 /home/xfyai/miniforge3/envs/pinn-contact-active/bin/python -m unittest discover -s tests -p 'test_*.py' -v
 
 # 直接使用原生 run_sim.py 运行新规划器（以 demo_4 为例）
 /home/xfyai/miniforge3/envs/pinn-contact-active/bin/python run_sim.py --config configs/interactive_car/demo_4.json
 ```
+
+---
+
+## 6. M6 后三项专项优化实测演进（Opt 1 + Opt 2 + Opt 3）
+
+在 M6 初版闭环基线（commit `197e224`）之上，逐项实施并实测验证了三项工程优化：
+
+1. **Opt 1 — AV2 真实类别尺寸映射**：
+   - 修复 `argo2_observation.py` 未提取 `common/bbox.py` 的 `.l`/`.w` 属性问题，新增 `resolve_actor_dimensions()` 对齐 AV2 `ObjectType` 尺寸（如行人 `0.5×0.75 m`、非机动车 `1.5×0.75 m`、乘用车 `4.5×2.0 m`、巴士 `7.0×2.1 m`）；
+   - 在 `LegacyMINDPredictionProvider` 中将真实尺寸写入每条预测轨迹 `shape_length`/`shape_width`，并在 `objective.py` 中按长宽比自适应外包圆数量（行人/静态障碍 1 圆、巴士最多 4 圆）。
+   - 实测 `demo_1` 中的关键冲突对象 `71783`/`71813` 均为行人（`0.5×0.75 m`），修正后 `demo_1` 500 步碰撞步数由 `172/300 (57.3%, -0.815 m)` 骤降至 `4/300 (1.3%, -0.013 m)`。
+2. **Opt 2 — `TreeMINCO` 平滑汇入初值 + 外层 ALM 运动学精修**：
+   - 针对自车初始横向偏离中心线或低速静止起步场景，新增指数平滑汇入初值 `_sample_blended_route_points()` 并将低速前缀尺度下限调至物理可达的 `0.8 m`；
+   - 在 `TreeTrajectoryObjective` / `TreeMINCOPlanner` 中接入解析梯度外层增广拉格朗日（ALM）精修（仅在初解被 `SafetyVerifier` 拒绝时触发，通过首轮即 0 额外开销），单元测试验证 ALM 梯度与中心差分一致。
+3. **Opt 3 — C++17 `TreeMINCO + L-BFGS` 求解核心 + 向量化 `SafetyVerifier` + 预测向量化**：
+   - 实现零外部依赖纯 C++17 求解库 `planners/interactive_car/cpp/tree_minco_core.cpp`（通过标准库 `ctypes` 调用，缺省自动回退 Python）：包含带主元 LU 的五次 MINCO、多层 `TreeMINCO` 前向/自底向上伴随、完整 `TreeTrajectoryObjective`（含 Envelope-Theorem CVaR 与 ALM）及自带 Armijo-Wolfe 线搜索的两循环 L-BFGS 核心。
+   - **C++ vs Python 数值一致性与速度基准**：前向目标相对误差 `< 1e-12`，梯度相对误差 `1.13e-8`，单次求值加速 **`108×`**（`12.06 ms -> 0.111 ms`），100 轮完整 C++ L-BFGS 仅耗时 **`4.11 ms`**（约 `325×` 加速）。
+   - 同步完成 `SafetyVerifier` 走廊四顶点与动态目标全向量化，以及 `LegacyMINDPredictionProvider` 批量协方差向量化解码与 `torch.inference_mode()`。
+
+### 6.1 优化前后 500 步全量闭环与 3.0 s 同窗对比（均采用真实 AV2 目标尺寸口径）
+
+| 场景 | 版本（500 步全量 / 3s 同窗） | SUCCESS (全量 / 3s) | Collision Rate (全量) | Min Clearance (m) | Route Progress (全量 / 3s, m) | 端到端 P50 / P95 (ms) | `Tree+Verify` P50 (ms) / ≤100ms 占比 | 相对 Legacy P50 加速 |
+|---|---|---|---:|---:|---|---:|---:|---:|
+| **`demo_1`** | M6 优化前 | 0/60 / 0/30 | 57.3% | -0.815 | 0.34 / 0.17 | 1970 / 2154 | ~1550 / 0% | 2.29× |
+| **`demo_1`** | **Opt 1–3 优化后** | **3/60 / 2/30** | **1.3%** | **-0.013** | -0.59 / 0.17 | **659 / 777** | **375** / 1.7% | **6.85×** (3s: 7.66×) |
+| **`demo_2`** | M6 优化前 | 0/60 / 0/30 | 0.0% | 0.226 | 1.43 / 1.69 | 2062 / 2187 | ~1550 / 0% | 3.14× |
+| **`demo_2`** | **Opt 1–3 优化后** | **2/60 / 2/30** | **0.0%** | 0.209 | **2.96 / 2.58** | **690 / 772** | **405** / 0.0% | **9.38×** (3s: 11.09×) |
+| **`demo_3`** | M6 优化前 | 7/100 / 7/30 | 0.0% | 0.901 | 19.26 / 18.60 | 1429 / 2187 | ~1250 / 0% | 2.76× |
+| **`demo_3`** | **Opt 1–3 优化后** | **18/100 / 15/30** | **0.0%** | 0.873 | **24.29 / 20.33** | **260 / 322** | **160** (3s: **121 / 50%**) | **15.18×** (3s: **20.32×**) |
+| **`demo_4`** | M6 优化前 | 52/60 / 29/30 | 0.0% | 1.906 | 27.32 / 10.18 | 2221 / 2660 | ~1900 / 0% | 1.99× |
+| **`demo_4`** | **Opt 1–3 优化后** | **37/60 / 30/30 (100%)** | **0.0%** | **2.124** (3s: **3.378**) | 25.44 / **12.38** | **350 / 465** | **96.9** (3s: **93.8 / 90%**) | **12.60×** (3s: **14.51×**) |
+
+### 6.2 10 Hz（100 ms）实时性现状的坦诚结论
+
+- **规划求解阶段（`Tree-MINCO + C++17 L-BFGS + 向量化 SafetyVerifier`）已跨入 `< 100 ms` 区间**：`demo_4` 3 s 同窗 `tree` P50 达 **`93.8 ms`**（**90% 周期 `<= 100 ms`**），`demo_3` 3 s 同窗 **50% 周期 `<= 100 ms`**（单次无 ALM 精修约 `50–55 ms`），C++ 纯 L-BFGS 100 轮迭代仅 `4.1 ms`。
+- **端到端总周期尚未整体达标 10 Hz（100 ms）**：当前 4 场景端到端总耗时降至 `230–749 ms`（全部 4 场景 500 步总墙钟由 `506.8 s` 压缩至 `128.6 s`，较 Legacy MIND M0 的 `1441.1 s` 提速 **`11.2×`**），但剩余主要瓶颈已完全转移至 **`LegacyMINDPredictionProvider`（旧网络 Python `process_data` + PyTorch 推理，约 `70–190 ms`）与 `AIME` 策略敏感性评估（约 `40–130 ms`）**。后续若替换旧网络为 TensorRT/FP16 异步预测并将 `AIME` 敏感性评估下沉至 C++，端到端具备稳定进入 100 ms 以内的工程路径。

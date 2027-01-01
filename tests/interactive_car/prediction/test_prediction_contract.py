@@ -442,6 +442,49 @@ class TestAdaptersAndM0Fixtures(unittest.TestCase):
         self.assertFalse(missing.is_valid)
         self.assertTrue(missing.is_occluded)
 
+    def test_argo2_bbox_l_w_and_class_dimension_resolution(self):
+        from types import SimpleNamespace
+        from planners.interactive_car.prediction.adapters.argo2_observation import (
+            resolve_actor_dimensions,
+        )
+
+        # Verify common/bbox.py `.l`/`.w` attributes are extracted accurately (pedestrian vs bus).
+        ped_bbox = SimpleNamespace(l=0.5, w=0.75, h=1.8)
+        bus_bbox = SimpleNamespace(l=7.0, w=2.1, h=2.25)
+        self.assertEqual(resolve_actor_dimensions("pedestrian", ped_bbox), (0.5, 0.75))
+        self.assertEqual(resolve_actor_dimensions("bus", bus_bbox), (7.0, 2.1))
+        # Verify fallback by AV2 class when bbox is None.
+        self.assertEqual(resolve_actor_dimensions("ObjectType.PEDESTRIAN", None), (0.5, 0.75))
+        self.assertEqual(resolve_actor_dimensions("ObjectType.CYCLIST", None), (1.5, 0.75))
+        self.assertEqual(resolve_actor_dimensions("ObjectType.VEHICLE", None), (4.5, 2.0))
+        self.assertEqual(resolve_actor_dimensions("ObjectType.STATIC", None), (1.0, 1.0))
+
+        lcl_smp = SimpleNamespace(
+            ego_agent=SimpleNamespace(
+                id="AV", timestep=4.0, state=[0.0, 0.0, 2.0, 0.0], bbox=SimpleNamespace(l=4.5, w=2.0)
+            ),
+            exo_agents=[
+                SimpleNamespace(
+                    id="p1", type="ObjectType.PEDESTRIAN", timestep=4.0,
+                    state=[3.0, 1.5, 1.0, 0.0], bbox=ped_bbox,
+                ),
+                SimpleNamespace(
+                    id="c1", type="ObjectType.CYCLIST", timestep=4.0,
+                    state=[6.0, -1.5, 3.0, 0.0], bbox=None,
+                ),
+            ],
+            target_lane=np.array([[0.0, 0.0], [20.0, 0.0]]),
+            target_velocity=6.0,
+            map_data=None,
+        )
+        frame = from_local_semantic_map(lcl_smp)
+        self.assertEqual((frame.ego.length, frame.ego.width), (4.5, 2.0))
+        by_id = {a.actor_id: a for a in frame.actors}
+        ped = by_id["p1"]
+        cyc = by_id["c1"]
+        self.assertEqual((ped.length, ped.width), (0.5, 0.75))
+        self.assertEqual((cyc.length, cyc.width), (1.5, 0.75))
+
     def test_all_m0_frozen_prediction_fixtures_load_and_match_legacy_world_coords(self):
         fixtures_dir = ROOT / "baselines" / "legacy_mind" / "fixtures"
         pred_files = sorted(fixtures_dir.glob("*_prediction.npz"))

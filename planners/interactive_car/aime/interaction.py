@@ -521,9 +521,10 @@ class EgoStrategySensitivityEvaluator:
             or VerifierConfig(
                 min_obstacle_clearance_m=0.35,
                 min_ttc_s=1.0,
-                max_substep_dt_s=0.25,
-                max_spatial_step_m=2.5,
-                max_heading_step_rad=0.2,
+                max_substep_dt_s=0.35,
+                max_spatial_step_m=3.5,
+                max_heading_step_rad=0.25,
+                max_ttc_horizon_s=5.0,
             ),
         )
 
@@ -588,8 +589,8 @@ class EgoStrategySensitivityEvaluator:
         ts_eval = ref_ts[mask]
         if ts_eval.shape[0] == 0:
             ts_eval = ref_ts[:1]
-        if ts_eval.shape[0] > 20:
-            stride = max(1, ts_eval.shape[0] // 20)
+        if ts_eval.shape[0] > 12:
+            stride = max(1, ts_eval.shape[0] // 12)
             ts_eval = ts_eval[::stride]
 
         candidate_trajs = {

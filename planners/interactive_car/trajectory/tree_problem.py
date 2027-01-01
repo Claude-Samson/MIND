@@ -77,8 +77,8 @@ from planners.interactive_car.vehicle.passenger_car import PassengerCarParams
 def _smooth_pos(u: np.ndarray | float, beta: float) -> np.ndarray | float:
     """Overflow-safe smooth approximation ``(1/beta) * log(1 + exp(beta * u))`` of ``max(u, 0)``."""
     arr = np.asarray(u, dtype=np.float64)
-    x = beta * arr
-    out = np.where(x >= 0.0, arr + np.log1p(np.exp(-np.abs(x))) / beta, np.log1p(np.exp(x)) / beta)
+    abs_x = np.abs(beta * arr)
+    out = np.maximum(arr, 0.0) + np.log1p(np.exp(-np.minimum(abs_x, 700.0))) / beta
     return float(out) if np.ndim(u) == 0 else out
 
 
@@ -121,7 +121,7 @@ def _solve_smooth_cvar(
     hi = float(np.max(r)) + margin
     eta = float(np.dot(p, r) / p_sum)
 
-    for _ in range(60):
+    for _ in range(85):
         sig = _smooth_pos_deriv(r - eta, beta)
         g = float(np.dot(p, sig)) - eff_target
         if abs(g) < 1e-13:
@@ -196,6 +196,12 @@ class TreeMINCOPlannerConfig:
     ego_num_circles: int = 3
     sigma_inflation: float = 0.0
     max_rollout_pos_error_m: float = 0.8
+    alm_max_outer_iterations: int = 2
+    alm_initial_rho: float = 600.0
+    alm_rho_scale: float = 3.0
+    alm_max_rho: float = 50000.0
+    alm_polish_max_iterations: int = 60
+    use_cpp_accelerator: bool = True
 
 
 @dataclass(frozen=True)
@@ -337,7 +343,7 @@ def build_tree_minco_from_scenario_tree(
             v_end = min(target_speed_mps, start_spd + max_acc_guess * dur)
         else:
             v_end = max(target_speed_mps, start_spd - max_dec_guess * dur, 0.0)
-        seg_dist = max(0.5 * (start_spd + v_end) * dur, 1.5)
+        seg_dist = max(0.5 * (start_spd + v_end) * dur, 0.8)
         return seg_dist, v_end
 
     # Identify active sub-tree rooted at scenario_tree.root containing only paths to valid leaves.
@@ -588,6 +594,117 @@ class TreeTrajectoryObjective:
 
         self.default_probs = np.array([b.joint_probability for b in self.bindings], dtype=np.float64)
 
+        # Optional outer-loop Augmented Lagrangian state (inactive when alm_rho == 0.0).
+        self.alm_rho: float = 0.0
+        self.alm_obs_scale: float = 1.0
+        self.alm_kin_lambda: dict[str, np.ndarray] = {
+            eid: np.zeros((tree_minco.layouts[eid].rel_times.shape[0], 11), dtype=np.float64)
+            for eid in tree_minco.edge_order
+        }
+
+    def reset_alm_state(self) -> None:
+        self.alm_rho = 0.0
+        self.alm_obs_scale = 1.0
+        for lam in self.alm_kin_lambda.values():
+            lam.fill(0.0)
+
+    def _kinematic_constraint_matrix(self, ev: PathTimeEvaluation) -> tuple[np.ndarray, np.ndarray]:
+        """Return ``(g[N, 11], j_norm[N])`` of smooth kinematic inequalities ``g <= 0``."""
+        p = self.params
+        N = ev.rel_times.shape[0]
+        g = np.empty((N, 11), dtype=np.float64)
+        a_min_b = 0.95 * p.min_acceleration_mps2
+        a_max_b = 0.95 * p.max_acceleration_mps2
+        d_b = 0.95 * p.max_steering_rad
+        ay_b = 0.95 * p.max_lateral_acceleration_mps2
+        sr_b = 0.80 * p.max_steering_rate_radps
+        j_b = 0.72 * p.max_jerk_mps3
+        j_norm = np.sqrt(np.sum(ev.jerk_vec**2, axis=-1) + 1e-8)
+
+        g[:, 0] = -ev.speed
+        g[:, 1] = ev.speed - p.max_speed_mps
+        g[:, 2] = a_min_b - ev.accel_lon
+        g[:, 3] = ev.accel_lon - a_max_b
+        g[:, 4] = -ev.steering - d_b
+        g[:, 5] = ev.steering - d_b
+        g[:, 6] = -ev.accel_lat - ay_b
+        g[:, 7] = ev.accel_lat - ay_b
+        g[:, 8] = -ev.steering_rate - sr_b
+        g[:, 9] = ev.steering_rate - sr_b
+        g[:, 10] = j_norm - j_b
+        return g, j_norm
+
+    def _eval_edge_alm_kinematic(
+        self,
+        eid: str,
+        ev: PathTimeEvaluation,
+    ) -> tuple[float, dict[str, np.ndarray]]:
+        """Exact Augmented Lagrangian kinematic penalty & analytical gradients for one edge."""
+        N = ev.rel_times.shape[0]
+        zero_1d = np.zeros(N, dtype=np.float64)
+        zero_2d = np.zeros((N, 2), dtype=np.float64)
+        if self.alm_rho <= 0.0:
+            return 0.0, {
+                "v": zero_1d, "a": zero_1d, "delta": zero_1d,
+                "ay": zero_1d, "sr": zero_1d, "jvec": zero_2d,
+            }
+
+        rho = self.alm_rho
+        lam = self.alm_kin_lambda[eid]
+        qw = self.edge_quad_w[eid]
+        g, j_norm = self._kinematic_constraint_matrix(ev)
+
+        shifted = g + lam / rho
+        pos = np.maximum(0.0, shifted)
+        if not np.any(pos > 0.0):
+            return 0.0, {
+                "v": zero_1d, "a": zero_1d, "delta": zero_1d,
+                "ay": zero_1d, "sr": zero_1d, "jvec": zero_2d,
+            }
+
+        cost = float(0.5 * rho * np.sum(qw[:, None] * (pos * pos)))
+        # dL/dg = qw * rho * max(0, g + lam / rho)
+        dg = (rho * qw)[:, None] * pos
+        g_v = -dg[:, 0] + dg[:, 1]
+        g_a = -dg[:, 2] + dg[:, 3]
+        g_delta = -dg[:, 4] + dg[:, 5]
+        g_ay = -dg[:, 6] + dg[:, 7]
+        g_sr = -dg[:, 8] + dg[:, 9]
+        g_jvec = (dg[:, 10] / j_norm)[:, None] * ev.jerk_vec
+        return cost, {
+            "v": g_v, "a": g_a, "delta": g_delta,
+            "ay": g_ay, "sr": g_sr, "jvec": g_jvec,
+        }
+
+    def update_alm_multipliers(
+        self,
+        tree_eval: TreeTrajectoryEvaluation,
+        *,
+        initial_rho: float,
+        rho_scale: float,
+        max_rho: float,
+        has_obstacle_failure: bool = False,
+    ) -> float:
+        """Perform exact dual ascent on active kinematic violations and return max violation."""
+        rho_eff = initial_rho if self.alm_rho <= 0.0 else self.alm_rho
+        max_viol = 0.0
+        for eid in self.tree_minco.edge_order:
+            ev = tree_eval.edge_evals[eid].eval_data
+            g, _ = self._kinematic_constraint_matrix(ev)
+            edge_max = float(np.max(np.maximum(0.0, g)))
+            if edge_max > max_viol:
+                max_viol = edge_max
+            lam = self.alm_kin_lambda[eid]
+            self.alm_kin_lambda[eid] = np.clip(lam + rho_eff * g, 0.0, 1e6)
+
+        if self.alm_rho <= 0.0:
+            self.alm_rho = float(initial_rho)
+        else:
+            self.alm_rho = min(float(max_rho), float(self.alm_rho * rho_scale))
+        if has_obstacle_failure:
+            self.alm_obs_scale = min(4.0, self.alm_obs_scale * 2.0)
+        return max_viol
+
     @property
     def num_variables(self) -> int:
         return self.tree_minco.num_variables
@@ -795,7 +912,7 @@ class TreeTrajectoryObjective:
         packed: tuple[np.ndarray, np.ndarray, np.ndarray] | None,
     ) -> tuple[float, np.ndarray, np.ndarray]:
         """Vectorized multi-circle dynamic obstacle risk cost & ``(g_pos, g_ps)``."""
-        w_obs = self.weights.obstacle
+        w_obs = self.weights.obstacle * self.alm_obs_scale
         N = ev.rel_times.shape[0]
         g_pos = np.zeros((N, 2), dtype=np.float64)
         g_ps = np.zeros((N, 2), dtype=np.float64)
@@ -938,9 +1055,22 @@ class TreeTrajectoryObjective:
         w_feas = rc.scenario_feasibility_barrier_weight
         feas_barrier = w_feas * float(np.sum(scenario_risk_losses))
 
-        total = float(expected_cost + lam_r * cvar_val + residual_risk_direct + feas_barrier)
+        # Optional outer-loop Augmented Lagrangian kinematic polishing cost (unweighted across edges).
+        alm_total = 0.0
+        edge_alm_grads: dict[str, dict[str, np.ndarray]] = {}
+        if self.alm_rho > 0.0:
+            for eid in self.tree_minco.edge_order:
+                a_cost, a_grads = self._eval_edge_alm_kinematic(
+                    eid, tree_eval.edge_evals[eid].eval_data
+                )
+                alm_total += a_cost
+                edge_alm_grads[eid] = a_grads
 
-        # 6) Assemble per-edge PathTimeSensitivity combining expected + CVaR + feasibility + residual weights!
+        total = float(
+            expected_cost + lam_r * cvar_val + residual_risk_direct + feas_barrier + alm_total
+        )
+
+        # 6) Assemble per-edge PathTimeSensitivity combining expected + CVaR + feasibility + ALM + residual weights!
         edge_sens: dict[str, PathTimeSensitivity] = {}
         for eid in self.tree_minco.edge_order:
             N = tree_eval.edge_evals[eid].eval_data.rel_times.shape[0]
@@ -962,6 +1092,15 @@ class TreeTrajectoryObjective:
             g_jvec = p_e * nr["jvec"] + total_rk_w * rk["jvec"]
             g_delta = total_rk_w * rk["delta"]
             g_sr = p_e * nr["sr"] + total_rk_w * rk["sr"]
+
+            if self.alm_rho > 0.0:
+                ag = edge_alm_grads[eid]
+                g_v = g_v + ag["v"]
+                g_a = g_a + ag["a"]
+                g_delta = g_delta + ag["delta"]
+                g_ay = g_ay + ag["ay"]
+                g_sr = g_sr + ag["sr"]
+                g_jvec = g_jvec + ag["jvec"]
 
             # Add scenario-specific dynamic obstacle gradients weighted by (p_s + dJ_dR_s[s] + w_feas).
             for s_idx in scens_on_e:
@@ -1016,6 +1155,79 @@ class TreeTrajectoryObjective:
         return val, grad_Z
 
 
+def _sample_blended_route_points(
+    start_pos: np.ndarray,
+    start_heading: float,
+    route_polyline: np.ndarray,
+    seg_dist_m: float,
+    num_pieces: int,
+    *,
+    merge_length_m: float = 12.0,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Sample smooth curvature-bounded waypoints blending from ``start_pos`` onto ``route_polyline``.
+
+    Prevents violent S-swerves when ego starts laterally offset from the target lane
+    over a short shared-prefix edge (e.g., 1.5-4.0 m).
+    """
+    dist = max(float(seg_dist_m), 0.6)
+    ux0, uy0 = math.cos(start_heading), math.sin(start_heading)
+    u0 = np.array([ux0, uy0], dtype=np.float64)
+    if route_polyline.ndim != 2 or route_polyline.shape[0] < 2:
+        fracs = np.linspace(0.0, 1.0, num_pieces + 1)[1:]
+        pts = start_pos[None, :] + (fracs * dist)[:, None] * u0[None, :]
+        return pts[:-1], pts[-1], dist * u0
+
+    poly = np.asarray(route_polyline, dtype=np.float64)
+    seg_v = np.diff(poly, axis=0)
+    seg_len = np.linalg.norm(seg_v, axis=1)
+    cum_s = np.concatenate(([0.0], np.cumsum(seg_len)))
+    total_poly_s = float(cum_s[-1])
+
+    seg_len_sq = np.maximum(seg_len**2, 1e-12)
+    diff = start_pos[None, :] - poly[:-1]
+    t = np.clip(np.sum(diff * seg_v, axis=1) / seg_len_sq, 0.0, 1.0)
+    proj = poly[:-1] + t[:, None] * seg_v
+    best_i = int(np.argmin(np.linalg.norm(start_pos[None, :] - proj, axis=1)))
+    s0 = float(cum_s[best_i] + t[best_i] * seg_len[best_i])
+    lat_offset_vec = start_pos - proj[best_i]
+    lat_mag = float(np.linalg.norm(lat_offset_vec))
+    L_merge = max(float(merge_length_m), 6.0 * lat_mag)
+
+    def _interp_at_s(s_query: float) -> tuple[np.ndarray, np.ndarray]:
+        if s_query <= total_poly_s:
+            idx = int(np.searchsorted(cum_s[1:], s_query, side="right"))
+            idx = min(max(idx, 0), poly.shape[0] - 2)
+            L_i = max(float(seg_len[idx]), 1e-9)
+            alpha = (s_query - float(cum_s[idx])) / L_i
+            return poly[idx] + alpha * seg_v[idx], seg_v[idx] / L_i
+        L_last = max(float(seg_len[-1]), 1e-9)
+        tan = seg_v[-1] / L_last
+        return poly[-1] + (s_query - total_poly_s) * tan, tan
+
+    pts_list: list[np.ndarray] = []
+    tan_end = u0.copy()
+    for k in range(1, num_pieces + 1):
+        ds = (k / num_pieces) * dist
+        pt_r, tan_r = _interp_at_s(s0 + ds)
+        w = math.exp(-ds / L_merge)
+        pt = pt_r + w * lat_offset_vec
+        pts_list.append(pt)
+        if k == num_pieces:
+            # Blend tangent consistently with exponential lateral decay & initial heading.
+            raw_tan = tan_r - (w / L_merge) * lat_offset_vec
+            raw_norm = float(np.linalg.norm(raw_tan))
+            if raw_norm > 1e-6:
+                raw_tan = raw_tan / raw_norm
+            # Also blend heading smoothly over first ~6m if initial heading differs from route tangent.
+            wh = math.exp(-ds / 6.0)
+            blended = (1.0 - wh) * raw_tan + wh * u0
+            bn = float(np.linalg.norm(blended))
+            tan_end = (blended / bn) if bn > 1e-6 else u0
+
+    pts_arr = np.vstack(pts_list)
+    return pts_arr[:-1], pts_arr[-1], dist * tan_end
+
+
 class TreeMINCOPlanner:
     """Risk-sensitive Tree-MINCO contingency planner with per-scenario independent SafetyVerifier."""
 
@@ -1062,9 +1274,9 @@ class TreeMINCOPlanner:
                 v_end_guess = min(target_speed_mps, start_spd + max_acc_guess * dur)
             else:
                 v_end_guess = max(target_speed_mps, start_spd - max_dec_guess * dur, 0.0)
-            seg_dist = max(0.5 * (start_spd + v_end_guess) * dur, 1.5)
+            seg_dist = max(0.5 * (start_spd + v_end_guess) * dur, 0.8)
 
-            q, p_end, ps_end = _sample_route_points(
+            q, p_end, ps_end = _sample_blended_route_points(
                 start_pos, start_hdg, observation.route_polyline, seg_dist, spec.num_path_pieces
             )
             ps_norm = max(float(np.linalg.norm(ps_end)), 1.0)
@@ -1234,13 +1446,28 @@ class TreeMINCOPlanner:
         default_Z = self.build_initial_guess(tree_minco, observation, v_target)
         warm_Z = self.map_warm_start_from_previous(tree_minco, default_Z, previous_report)
 
+        cpp_bridge = None
+        if cfg.use_cpp_accelerator:
+            from planners.interactive_car.trajectory.tree_minco_cpp import (
+                CppTreeObjectiveBridge,
+                cpp_accelerator_available,
+            )
+            if cpp_accelerator_available():
+                cpp_bridge = CppTreeObjectiveBridge(obj)
+
+        var_scales = obj.variable_scales()
         problem = OptimizationProblem(
             initial_variables=default_Z,
             objective_and_gradient=obj,
-            variable_scales=obj.variable_scales(),
+            variable_scales=var_scales,
             metadata={"num_scenarios": len(bindings), "num_edges": len(tree_minco.edge_order)},
         )
-        opt_res = SciPyLBFGSBackend(cfg.lbfgs).solve(problem, warm_start=warm_Z)
+        if cpp_bridge is not None:
+            x_start = warm_Z if warm_Z is not None else default_Z
+            w_src = "warm_start" if warm_Z is not None else "initial_guess"
+            opt_res = cpp_bridge.solve_lbfgs(x_start, var_scales, cfg.lbfgs, warm_start_source=w_src)
+        else:
+            opt_res = SciPyLBFGSBackend(cfg.lbfgs).solve(problem, warm_start=warm_Z)
 
         scen_ids = tuple(b.scenario_id for b in bindings)
         edge_sigs = {eid: tree_minco.edge_specs[eid].topology_signature for eid in tree_minco.edge_order}
@@ -1287,48 +1514,136 @@ class TreeMINCOPlanner:
                 fallback_reason=opt_res.status,
             )
 
-        _, _, _, breakdown, tree_eval = obj.evaluate_with_probabilities(opt_res.variables)
-        continuity_errs = self._measure_branch_continuity(tree_minco, tree_eval)
+        def _evaluate_and_verify(z_vec: np.ndarray):
+            _, _, _, bd, t_ev = obj.evaluate_with_probabilities(z_vec)
+            cont_errs = self._measure_branch_continuity(tree_minco, t_ev)
+            r_ev = t_ev.edge_evals[tree_minco.root_edge_id].eval_data
+            sp_traj = r_ev.to_ego_trajectory(coordinate_frame=observation.coordinate_frame)
 
-        # Extract executable shared prefix trajectory (§8.7).
-        root_ev = tree_eval.edge_evals[tree_minco.root_edge_id].eval_data
-        shared_prefix_traj = root_ev.to_ego_trajectory(coordinate_frame=observation.coordinate_frame)
-
-        # Independent RK4 rollout check on shared prefix.
-        dt_pre = float(root_ev.rel_times[1] - root_ev.rel_times[0])
-        rollout_pre = self.bicycle.rollout(
-            shared_prefix_traj.states[0],
-            shared_prefix_traj.controls,
-            dt_pre,
-            substeps=4,
-            clamp_reverse_speed=True,
-        )
-        prefix_rollout_err = float(
-            np.max(np.linalg.norm(rollout_pre[:, :2] - shared_prefix_traj.states[:, :2], axis=-1))
-        )
-
-        # Assemble and independently verify EVERY retained scenario (§8.6: never skip any scenario!).
-        scenario_trajs: dict[str, EgoTrajectory] = {}
-        safety_reports: dict[str, SafetyReport] = {}
-        failed_scenarios: list[str] = []
-
-        for b in bindings:
-            traj_s = tree_minco.assemble_scenario_trajectory(
-                tree_eval, b.leaf_edge_id, coordinate_frame=observation.coordinate_frame
+            dt_p = float(r_ev.rel_times[1] - r_ev.rel_times[0])
+            roll_p = self.bicycle.rollout(
+                sp_traj.states[0],
+                sp_traj.controls,
+                dt_p,
+                substeps=4,
+                clamp_reverse_speed=True,
             )
-            scenario_trajs[b.scenario_id] = traj_s
-            s_rep = self.verifier.verify(
-                traj_s,
-                hypotheses=[b.full_hypothesis],
-                ego_id=observation.ego.actor_id,
-                static_obstacles=static_obstacles,
-                corridor=corridor,
+            p_err = float(
+                np.max(np.linalg.norm(roll_p[:, :2] - sp_traj.states[:, :2], axis=-1))
             )
-            safety_reports[b.scenario_id] = s_rep
-            if not s_rep.accepted:
-                failed_scenarios.append(
-                    f"{b.scenario_id}({';'.join(s_rep.failure_reasons[:2])})"
+
+            s_trajs: dict[str, EgoTrajectory] = {}
+            s_reps: dict[str, SafetyReport] = {}
+            failed: list[str] = []
+            has_obs_fail = False
+            viol_score = 0.0
+            for b in bindings:
+                traj_s = tree_minco.assemble_scenario_trajectory(
+                    t_ev, b.leaf_edge_id, coordinate_frame=observation.coordinate_frame
                 )
+                s_trajs[b.scenario_id] = traj_s
+                s_rep = self.verifier.verify(
+                    traj_s,
+                    hypotheses=[b.full_hypothesis],
+                    ego_id=observation.ego.actor_id,
+                    static_obstacles=static_obstacles,
+                    corridor=corridor,
+                )
+                s_reps[b.scenario_id] = s_rep
+                if not s_rep.accepted:
+                    failed.append(f"{b.scenario_id}({';'.join(s_rep.failure_reasons[:2])})")
+                    viol_score += (
+                        s_rep.max_speed_violation
+                        + s_rep.max_acceleration_violation
+                        + s_rep.max_steering_violation
+                        + s_rep.max_steering_rate_violation
+                        + 0.25 * s_rep.max_jerk_violation
+                        + s_rep.max_lateral_acceleration_violation
+                        + max(0.0, cfg.verifier.min_obstacle_clearance_m - s_rep.min_obstacle_clearance_m) * 4.0
+                    )
+                    if s_rep.min_obstacle_clearance_m < cfg.verifier.min_obstacle_clearance_m:
+                        has_obs_fail = True
+            return bd, t_ev, cont_errs, sp_traj, p_err, s_trajs, s_reps, failed, has_obs_fail, viol_score
+
+        cur_Z = opt_res.variables.copy()
+        (
+            breakdown,
+            tree_eval,
+            continuity_errs,
+            shared_prefix_traj,
+            prefix_rollout_err,
+            scenario_trajs,
+            safety_reports,
+            failed_scenarios,
+            has_obs_fail,
+            best_viol_score,
+        ) = _evaluate_and_verify(cur_Z)
+        best_opt_res = opt_res
+
+        # Outer-loop Augmented Lagrangian (ALM) polishing ONLY when Round 0 is rejected by SafetyVerifier.
+        if (failed_scenarios or prefix_rollout_err > cfg.max_rollout_pos_error_m) and cfg.alm_max_outer_iterations > 0:
+            total_budget_ms = (
+                cfg.lbfgs.timeout_ms * 1.5 if cfg.lbfgs.timeout_ms is not None else None
+            )
+            for _outer in range(cfg.alm_max_outer_iterations):
+                elapsed_so_far = (time.perf_counter() - t0) * 1000.0
+                if total_budget_ms is not None and elapsed_so_far >= total_budget_ms - 80.0:
+                    break
+                obj.update_alm_multipliers(
+                    tree_eval,
+                    initial_rho=cfg.alm_initial_rho,
+                    rho_scale=cfg.alm_rho_scale,
+                    max_rho=cfg.alm_max_rho,
+                    has_obstacle_failure=has_obs_fail,
+                )
+                rem_ms = (
+                    max(80.0, total_budget_ms - (time.perf_counter() - t0) * 1000.0)
+                    if total_budget_ms is not None
+                    else None
+                )
+                polish_lbfgs = LBFGSConfig(
+                    max_iterations=cfg.alm_polish_max_iterations,
+                    max_evaluations=max(cfg.alm_polish_max_iterations * 3, 200),
+                    max_cor=cfg.lbfgs.max_cor,
+                    ftol=min(cfg.lbfgs.ftol, 1e-9),
+                    gtol=cfg.lbfgs.gtol,
+                    timeout_ms=rem_ms,
+                )
+                if cpp_bridge is not None:
+                    p_res = cpp_bridge.solve_lbfgs(
+                        cur_Z, var_scales, polish_lbfgs, warm_start_source="alm_polish"
+                    )
+                else:
+                    p_res = SciPyLBFGSBackend(polish_lbfgs).solve(problem, warm_start=cur_Z)
+                if p_res.variables is None or not np.isfinite(p_res.variables).all():
+                    break
+                cand_Z = p_res.variables.copy()
+                cand_pack = _evaluate_and_verify(cand_Z)
+                c_failed = cand_pack[7]
+                c_perr = cand_pack[4]
+                c_vscore = cand_pack[9]
+                cand_accepted = (not c_failed) and (c_perr <= cfg.max_rollout_pos_error_m)
+                if cand_accepted or c_vscore < best_viol_score:
+                    cur_Z = cand_Z
+                    best_opt_res = p_res
+                    (
+                        breakdown,
+                        tree_eval,
+                        continuity_errs,
+                        shared_prefix_traj,
+                        prefix_rollout_err,
+                        scenario_trajs,
+                        safety_reports,
+                        failed_scenarios,
+                        has_obs_fail,
+                        best_viol_score,
+                    ) = cand_pack
+                else:
+                    # Still advance dual ascent from candidate evaluation for next round.
+                    tree_eval = cand_pack[1]
+                    has_obs_fail = cand_pack[8]
+                if cand_accepted:
+                    break
 
         if failed_scenarios:
             status = PlannerStatus.SAFETY_REJECTED
@@ -1347,12 +1662,12 @@ class TreeMINCOPlanner:
             shared_prefix_rollout_error_m=prefix_rollout_err,
             branch_continuity_max_errors=continuity_errs,
             cost_breakdown=breakdown,
-            optimization_result=opt_res,
+            optimization_result=best_opt_res,
             scenario_safety_reports=safety_reports,
             optimized_scenario_ids=scen_ids,
             verified_scenario_ids=scen_ids,
             tree_minco=tree_minco,
-            decision_variables=opt_res.variables.copy(),
+            decision_variables=cur_Z.copy(),
             edge_topology_signatures=edge_sigs,
             elapsed_ms=(time.perf_counter() - t0) * 1000.0,
             fallback_reason=fb,

@@ -176,6 +176,74 @@ def _signed_lateral_offset_to_polyline(point: np.ndarray, polyline: np.ndarray) 
     return float(cross)
 
 
+def _corridor_clearance_for_boxes_batch(
+    eval_states: np.ndarray,
+    params: PassengerCarParams,
+    corridor: DrivableCorridor,
+) -> float:
+    """Vectorized exact minimum boundary margin across all 4 OBB corners of all poses."""
+    cl = corridor.centerline
+    if eval_states.shape[0] == 0:
+        return float("inf")
+    # Crop very long corridor centerlines safely around trajectory AABB (+/- 15m margin) without losing exactness.
+    if cl.shape[0] > 40:
+        xmin = float(np.min(eval_states[:, 0])) - 15.0
+        xmax = float(np.max(eval_states[:, 0])) + 15.0
+        ymin = float(np.min(eval_states[:, 1])) - 15.0
+        ymax = float(np.max(eval_states[:, 1])) + 15.0
+        in_box = (cl[:, 0] >= xmin) & (cl[:, 0] <= xmax) & (cl[:, 1] >= ymin) & (cl[:, 1] <= ymax)
+        idxs = np.flatnonzero(in_box)
+        if idxs.size >= 2:
+            lo = max(0, int(idxs[0]) - 2)
+            hi = min(cl.shape[0], int(idxs[-1]) + 3)
+            cl = cl[lo:hi]
+
+    # Build all [T, 4, 2] OBB corners vectorized.
+    offset = params.center_offset_from_reference_m
+    hl = 0.5 * params.length_m
+    hw = 0.5 * params.width_m
+    psi = eval_states[:, 3]
+    c = np.cos(psi)
+    s = np.sin(psi)
+    cx = eval_states[:, 0] + offset * c
+    cy = eval_states[:, 1] + offset * s
+    hlc = hl * c
+    hls = hl * s
+    hws = hw * s
+    hwc = hw * c
+    # 4 corners: (+hl,+hw), (-hl,+hw), (-hl,-hw), (+hl,-hw) -> flatten to [4*T, 2]
+    px = np.concatenate([cx + hlc - hws, cx - hlc - hws, cx - hlc + hws, cx + hlc + hws])
+    py = np.concatenate([cy + hls + hwc, cy - hls + hwc, cy - hls - hwc, cy + hls - hwc])
+    pts = np.stack([px, py], axis=-1)  # [P, 2]
+
+    seg_a = cl[:-1]               # [S, 2]
+    seg_v = cl[1:] - seg_a        # [S, 2]
+    seg_len_sq = np.sum(seg_v * seg_v, axis=1)  # [S]
+    safe_len_sq = np.maximum(seg_len_sq, 1e-12)
+
+    # Broadcast [P, S, 2]
+    diff = pts[:, None, :] - seg_a[None, :, :]
+    t = np.clip(np.sum(diff * seg_v[None, :, :], axis=2) / safe_len_sq[None, :], 0.0, 1.0)
+    proj = seg_a[None, :, :] + t[:, :, None] * seg_v[None, :, :]
+    rel = pts[:, None, :] - proj
+    d2 = np.sum(rel * rel, axis=2)
+    idx = np.argmin(d2, axis=1)  # [P]
+
+    p_arange = np.arange(pts.shape[0])
+    rel_best = rel[p_arange, idx]          # [P, 2]
+    tan_best = seg_v[idx]                  # [P, 2]
+    tan_norm = np.linalg.norm(tan_best, axis=1)
+    dist_best = np.sqrt(d2[p_arange, idx])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        lat = np.where(
+            tan_norm > 1e-12,
+            (tan_best[:, 0] * rel_best[:, 1] - tan_best[:, 1] * rel_best[:, 0]) / tan_norm,
+            dist_best,
+        )
+    margins = np.minimum(corridor.half_width_left_m - lat, corridor.half_width_right_m + lat)
+    return float(np.min(margins))
+
+
 def _corridor_clearance_for_box(box: OrientedBox2D, corridor: DrivableCorridor) -> float:
     """Minimum boundary margin across all 4 OBB corners (negative = outside corridor)."""
     min_margin = float("inf")
@@ -379,13 +447,12 @@ class SafetyVerifier:
             for s in eval_states
         ]
 
-        # 3. Drivable corridor / lane boundary clearance across all resampled poses.
+        # 3. Drivable corridor / lane boundary clearance across all resampled poses (vectorized exact 4-corner check).
         min_lane_clearance = float("inf")
         if corridor is not None:
-            for box in ego_boxes:
-                margin = _corridor_clearance_for_box(box, corridor)
-                if margin < min_lane_clearance:
-                    min_lane_clearance = margin
+            min_lane_clearance = _corridor_clearance_for_boxes_batch(
+                eval_states, self.params, corridor
+            )
             if min_lane_clearance < cfg.min_lane_clearance_m:
                 failure_reasons.append(
                     f"lane_boundary_violation:{min_lane_clearance:.3f}<{cfg.min_lane_clearance_m:.3f}"
@@ -434,20 +501,52 @@ class SafetyVerifier:
             # Fast scenario-level AABB pre-filter: skip distant actors outside ego trajectory envelope + 22m.
             ego_min_xy = np.min(eval_states[:, :2], axis=0) - 22.0
             ego_max_xy = np.max(eval_states[:, :2], axis=0) + 22.0
-            active_exo_items: list[tuple[str, ActorPredictedTrajectory, np.ndarray | None]] = []
+            # Pre-interpolate all active actors onto eval_t in vectorized NumPy ONCE per scenario!
+            T_ev = eval_t.shape[0]
+            pre_actors: list[tuple[str, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, float, float]] = []
             for aid, exo_traj in exo_items:
                 p = exo_traj.positions
-                if np.any(
+                if not np.any(
                     (p[:, 0] >= ego_min_xy[0])
                     & (p[:, 0] <= ego_max_xy[0])
                     & (p[:, 1] >= ego_min_xy[1])
                     & (p[:, 1] <= ego_max_xy[1])
                 ):
-                    # Pre-compute max_sigma ONCE per active actor instead of on every substep!
-                    sig_arr = exo_traj.max_sigma()
-                    active_exo_items.append((aid, exo_traj, sig_arr))
+                    continue
+                ts_a = exo_traj.timestamps
+                valid_mask = (eval_t >= float(ts_a[0]) - 1e-6) & (eval_t <= float(ts_a[-1]) + 1e-6)
+                if not np.any(valid_mask):
+                    continue
+                px = np.interp(eval_t, ts_a, p[:, 0])
+                py = np.interp(eval_t, ts_a, p[:, 1])
+                if exo_traj.velocities is not None:
+                    vx = np.interp(eval_t, ts_a, exo_traj.velocities[:, 0])
+                    vy = np.interp(eval_t, ts_a, exo_traj.velocities[:, 1])
+                elif ts_a.shape[0] >= 2:
+                    dt_a = np.maximum(np.diff(ts_a), 1e-6)
+                    dvx = np.diff(p[:, 0]) / dt_a
+                    dvy = np.diff(p[:, 1]) / dt_a
+                    vx = np.interp(eval_t, ts_a[:-1], dvx)
+                    vy = np.interp(eval_t, ts_a[:-1], dvy)
+                else:
+                    vx = np.zeros(T_ev, dtype=np.float64)
+                    vy = np.zeros(T_ev, dtype=np.float64)
+                if exo_traj.headings is not None:
+                    hdg = np.interp(eval_t, ts_a, np.unwrap(exo_traj.headings))
+                    hdg = (hdg + math.pi) % (2.0 * math.pi) - math.pi
+                else:
+                    spd_a = np.hypot(vx, vy)
+                    hdg = np.where(spd_a > 1e-3, np.arctan2(vy, vx), 0.0)
+                if cfg.uncertainty_sigma_inflation > 0.0:
+                    sig_src = exo_traj.max_sigma()
+                    sig = np.interp(eval_t, ts_a, sig_src) if sig_src is not None else np.zeros(T_ev, dtype=np.float64)
+                else:
+                    sig = np.zeros(T_ev, dtype=np.float64)
+                length = float(exo_traj.shape_length) if exo_traj.shape_length is not None else cfg.default_actor_length_m
+                width = float(exo_traj.shape_width) if exo_traj.shape_width is not None else cfg.default_actor_width_m
+                pre_actors.append((aid, valid_mask, np.stack([px, py], axis=-1), np.stack([vx, vy], axis=-1), hdg, sig, length, width))
 
-            for t_i, state_i, ego_box in zip(eval_t, eval_states, ego_boxes):
+            for k_t, (t_i, state_i, ego_box) in enumerate(zip(eval_t, eval_states, ego_boxes)):
                 ego_v = float(state_i[2])
                 ego_psi = float(state_i[3])
                 c_psi = math.cos(ego_psi)
@@ -460,18 +559,13 @@ class SafetyVerifier:
                 ego_center = np.array([ego_cx, ego_cy], dtype=np.float64)
                 ego_br = ego_box.bounding_radius
 
-                for aid, exo_traj, sig_arr in active_exo_items:
-                    interp = _interpolate_actor_at_time(
-                        exo_traj,
-                        float(t_i),
-                        default_length=cfg.default_actor_length_m,
-                        default_width=cfg.default_actor_width_m,
-                        sigma_arr=sig_arr,
-                        need_sigma=False,
-                    )
-                    if interp is None:
+                for aid, valid_mask, pos_arr, vel_arr, hdg_arr, sig_arr, exo_len, exo_wid in pre_actors:
+                    if not valid_mask[k_t]:
                         continue
-                    exo_pos, exo_vel, exo_hdg, exo_sig, exo_len, exo_wid = interp
+                    exo_pos = pos_arr[k_t]
+                    exo_vel = vel_arr[k_t]
+                    exo_hdg = float(hdg_arr[k_t])
+                    exo_sig = float(sig_arr[k_t])
                     inflate = 2.0 * cfg.uncertainty_sigma_inflation * exo_sig
                     # Broad-phase center-distance filter (lossless for all nearby obstacles & TTC).
                     center_dist = math.hypot(float(exo_pos[0]) - ego_cx, float(exo_pos[1]) - ego_cy)

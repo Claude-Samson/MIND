@@ -18,6 +18,9 @@ import torch
 
 from av2.datasets.motion_forecasting.data_schema import ObjectState, Track, TrackCategory
 
+from planners.interactive_car.prediction.adapters.argo2_observation import (
+    resolve_actor_dimensions,
+)
 from planners.interactive_car.prediction.adapters.legacy_fixture_adapter import (
     _decode_world_covariance,
 )
@@ -180,7 +183,7 @@ class LegacyMINDPredictionProvider:
         lane, lane_info = self._resample_target_lane(lcl_smp)
         self._scen_gen.set_target_lane(lane, lane_info)
 
-        with torch.no_grad():
+        with torch.inference_mode():
             data = self._scen_gen.process_data(lcl_smp, self._agent_obs)
             out = self._scen_gen.predict_scenes(data)
 
@@ -214,30 +217,69 @@ class LegacyMINDPredictionProvider:
         if p_sum > 0.0:
             probs = probs / p_sum
 
+        # Vectorized batch world-coordinate & covariance decode across all [N, K, T] at once.
+        kept_indices = [i for i in range(n_actors) if actor_ids[i] in obs_actor_ids]
+        actor_dims: dict[str, tuple[float | None, float | None]] = {
+            request.observation.ego.actor_id: (
+                request.observation.ego.length,
+                request.observation.ego.width,
+            )
+        }
+        for act in request.observation.actors:
+            if act.length is not None and act.width is not None:
+                actor_dims[act.actor_id] = (act.length, act.width)
+            else:
+                actor_dims[act.actor_id] = resolve_actor_dimensions(act.actor_type)
+
         mode_order = np.argsort(-probs)
+        if kept_indices:
+            k_idx = np.asarray(kept_indices, dtype=np.intp)
+            reg_k = reg[k_idx]           # [Nk, K, T, 5]
+            vel_k = vel[k_idx]           # [Nk, K, T, 2]
+            r_act_k = actor_rots[k_idx]  # [Nk, 2, 2]
+            ctrs_k = trajs_ctrs[k_idx]   # [Nk, 2]
+            total_rot_k = np.einsum("ab,nbc->nac", rot, r_act_k)  # [Nk, 2, 2]
+
+            # World positions & velocities for all [Nk, K, T] in two vectorized einsums.
+            pos_scene_all = np.einsum("nktb,nab->nkta", reg_k[..., :2], r_act_k) + ctrs_k[:, None, None, :]
+            pos_world_all = np.einsum("nktb,ab->nkta", pos_scene_all, rot) + orig[None, None, None, :]
+            vel_world_all = np.einsum("nktb,nab->nkta", vel_k, total_rot_k)
+            hdg_world_all = np.arctan2(vel_world_all[..., 1], vel_world_all[..., 0])
+
+            # Vectorized world 2x2 PSD covariance decode for all [Nk, K, T].
+            sx = np.exp(np.clip(reg_k[..., 2], -10.0, 6.0))
+            sy = np.exp(np.clip(reg_k[..., 3], -10.0, 6.0))
+            rho = np.clip(reg_k[..., 4], -0.99, 0.99)
+            c00 = sx * sx
+            c11 = sy * sy
+            c01 = rho * sx * sy
+            cov_local = np.empty(sx.shape + (2, 2), dtype=np.float64)
+            cov_local[..., 0, 0] = c00
+            cov_local[..., 0, 1] = c01
+            cov_local[..., 1, 0] = c01
+            cov_local[..., 1, 1] = c11
+            cov_world_all = np.einsum("nab,nktbc,ndc->nktad", total_rot_k, cov_local, total_rot_k)
+            cov_world_all = 0.5 * (cov_world_all + np.swapaxes(cov_world_all, -1, -2))
+            cov_world_all[..., 0, 0] += 1e-6
+            cov_world_all[..., 1, 1] += 1e-6
+
         hypotheses: list[JointInteractionHypothesis] = []
         for mode_idx in mode_order:
             m = int(mode_idx)
             actor_trajs: dict[str, ActorPredictedTrajectory] = {}
-            for i in range(n_actors):
-                aid = actor_ids[i]
-                if aid not in obs_actor_ids:
-                    continue
-                r_act = actor_rots[i]
-                total_rot = rot @ r_act
-                pos_scene = reg[i, m, :, :2] @ r_act.T + trajs_ctrs[i]
-                pos_world = pos_scene @ rot.T + orig
-                vel_world = (vel[i, m] @ r_act.T) @ rot.T
-                hdg_world = np.arctan2(vel_world[:, 1], vel_world[:, 0])
-                cov_world = _decode_world_covariance(reg[i, m, :, 2:], total_rot)
+            for local_i, orig_i in enumerate(kept_indices):
+                aid = actor_ids[orig_i]
+                s_len, s_wid = actor_dims.get(aid, (None, None))
                 actor_trajs[aid] = ActorPredictedTrajectory(
                     actor_id=aid,
                     timestamps=timestamps.copy(),
-                    positions=pos_world,
-                    headings=hdg_world,
-                    velocities=vel_world,
-                    covariance=cov_world,
+                    positions=pos_world_all[local_i, m],
+                    headings=hdg_world_all[local_i, m],
+                    velocities=vel_world_all[local_i, m],
+                    covariance=cov_world_all[local_i, m],
                     covariance_semantics=CovarianceSemantics.WORLD_XY_2X2,
+                    shape_length=s_len,
+                    shape_width=s_wid,
                 )
             hypotheses.append(
                 JointInteractionHypothesis(

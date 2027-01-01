@@ -19,11 +19,27 @@ from planners.interactive_car.types import (
 )
 
 
+# Canonical Argoverse 2 object-class dimensions (length_m, width_m) matching common/bbox.py.
+DEFAULT_ACTOR_DIMS_BY_TYPE: dict[str, tuple[float, float]] = {
+    "vehicle": (4.5, 2.0),
+    "pedestrian": (0.5, 0.75),
+    "cyclist": (1.5, 0.75),
+    "motorcyclist": (1.5, 0.75),
+    "bus": (7.0, 2.1),
+    "static": (1.0, 1.0),
+    "background": (1.0, 1.0),
+    "construction": (1.0, 1.0),
+    "riderless_bicycle": (1.5, 0.75),
+    "unknown": (1.0, 1.0),
+}
+
+
 def _extract_bbox_dims(bbox: Any | None) -> tuple[float | None, float | None]:
     if bbox is None:
         return None, None
-    length = getattr(bbox, "len", getattr(bbox, "length", None))
-    width = getattr(bbox, "wid", getattr(bbox, "width", None))
+    # common/bbox.py uses `.l` and `.w`; also accept `.len`/`.length` and `.wid`/`.width`.
+    length = getattr(bbox, "l", getattr(bbox, "len", getattr(bbox, "length", None)))
+    width = getattr(bbox, "w", getattr(bbox, "wid", getattr(bbox, "width", None)))
     length_f = float(length) if length is not None and float(length) > 0.0 else None
     width_f = float(width) if width is not None and float(width) > 0.0 else None
     return length_f, width_f
@@ -33,8 +49,29 @@ def _actor_type_str(raw_type: Any) -> str:
     if raw_type is None:
         return "unknown"
     if hasattr(raw_type, "value"):
-        return str(raw_type.value)
-    return str(raw_type)
+        return str(raw_type.value).lower()
+    raw_s = str(raw_type).lower()
+    if "." in raw_s:
+        raw_s = raw_s.rsplit(".", 1)[-1]
+    return raw_s
+
+
+def resolve_actor_dimensions(
+    actor_type: Any,
+    bbox: Any | None = None,
+    *,
+    default_dims: tuple[float, float] = (4.5, 2.0),
+) -> tuple[float, float]:
+    """Resolve ``(length_m, width_m)`` from simulator bbox first, then AV2 object class."""
+    b_len, b_wid = _extract_bbox_dims(bbox)
+    if b_len is not None and b_wid is not None:
+        return b_len, b_wid
+    t_key = _actor_type_str(actor_type)
+    c_len, c_wid = DEFAULT_ACTOR_DIMS_BY_TYPE.get(t_key, default_dims)
+    return (
+        b_len if b_len is not None else c_len,
+        b_wid if b_wid is not None else c_wid,
+    )
 
 
 def from_local_semantic_map(
@@ -89,7 +126,8 @@ def from_local_semantic_map(
         is_valid = exo_state is not None and bool(getattr(exo, "is_valid", True))
         if callable(is_valid):  # pragma: no cover
             is_valid = bool(is_valid())
-        exo_len, exo_wid = _extract_bbox_dims(getattr(exo, "bbox", None))
+        exo_type = _actor_type_str(getattr(exo, "type", "unknown"))
+        exo_len, exo_wid = resolve_actor_dimensions(exo_type, getattr(exo, "bbox", None))
         if is_valid:
             arr = np.asarray(exo_state, dtype=np.float64).reshape(-1)
             spd = float(arr[2])
@@ -97,7 +135,7 @@ def from_local_semantic_map(
             actors.append(
                 ActorObservation(
                     actor_id=exo_id,
-                    actor_type=_actor_type_str(getattr(exo, "type", "unknown")),
+                    actor_type=exo_type,
                     timestamp=float(getattr(exo, "timestep", ts)),
                     x=float(arr[0]),
                     y=float(arr[1]),
@@ -114,7 +152,7 @@ def from_local_semantic_map(
             actors.append(
                 ActorObservation(
                     actor_id=exo_id,
-                    actor_type=_actor_type_str(getattr(exo, "type", "unknown")),
+                    actor_type=exo_type,
                     timestamp=float(getattr(exo, "timestep", ts)),
                     x=math.nan,
                     y=math.nan,

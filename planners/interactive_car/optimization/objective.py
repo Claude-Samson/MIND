@@ -184,7 +184,10 @@ def dynamic_circles_from_hypothesis(
 
         length = float(traj.shape_length) if traj.shape_length is not None else default_length
         width = float(traj.shape_width) if traj.shape_width is not None else default_width
-        n_c = max(1, int(num_circles_per_actor))
+        if length <= width * 1.4:
+            n_c = 1
+        else:
+            n_c = min(4, max(int(num_circles_per_actor), int(math.ceil(length / max(width * 1.4, 0.5)))))
         seg = length / n_c
         base_r = 0.5 * math.hypot(seg, width)
 

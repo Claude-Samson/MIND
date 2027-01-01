@@ -465,6 +465,80 @@ class TestTreeMINCOContingencyPlanning(unittest.TestCase):
         self.assertEqual(rep_wall.status, PlannerStatus.SAFETY_REJECTED)
         self.assertIsNone(rep_wall.shared_prefix_trajectory)
 
+    def test_alm_kinematic_polishing_gradient_matches_finite_difference(self):
+        obs = _make_obs(speed=2.0, target_speed=8.0)
+        tree = _build_two_branch_lead_tree()
+        cfg = TreeMINCOPlannerConfig(horizon_s=4.0, samples_per_second=5.0)
+        built = build_tree_minco_from_scenario_tree(obs, tree, self.params, 8.0, cfg)
+        self.assertIsNotNone(built)
+        tm, bindings, _ = built
+        obj = TreeTrajectoryObjective(
+            tm, bindings, self.params, route_polyline=obs.route_polyline, target_speed_mps=8.0
+        )
+        planner = TreeMINCOPlanner(self.params, cfg)
+        z0 = planner.build_initial_guess(tm, obs, 8.0)
+        # Perturb z0 to create active kinematic violations so ALM multipliers & penalty are non-zero.
+        rng = np.random.default_rng(7)
+        z_test = z0 + rng.normal(0.0, 0.35, size=z0.shape)
+        _, _, _, _, t_ev = obj.evaluate_with_probabilities(z_test)
+        obj.update_alm_multipliers(t_ev, initial_rho=400.0, rho_scale=2.0, max_rho=5000.0)
+        self.assertGreater(obj.alm_rho, 0.0)
+
+        _, g_ana = obj(z_test)
+        eps = 1e-6
+        g_num = np.zeros_like(z_test)
+        for i in range(z_test.shape[0]):
+            zp = z_test.copy()
+            zm = z_test.copy()
+            zp[i] += eps
+            zm[i] -= eps
+            g_num[i] = (obj(zp)[0] - obj(zm)[0]) / (2.0 * eps)
+        rel_err = float(np.linalg.norm(g_ana - g_num) / max(1.0, np.linalg.norm(g_num)))
+        self.assertLess(rel_err, 1e-4, msg=f"ALM gradient mismatch: rel_err={rel_err:.2e}")
+
+    def test_cpp_accelerator_parity_with_python_objective(self):
+        from planners.interactive_car.trajectory.tree_minco_cpp import (
+            CppTreeObjectiveBridge,
+            cpp_accelerator_available,
+        )
+
+        if not cpp_accelerator_available():
+            self.skipTest("C++ libtree_minco_core.so not compiled")
+
+        obs = _make_obs(speed=3.0, target_speed=8.0)
+        tree = _build_two_branch_lead_tree(pruned_mass=0.1)
+        cfg = TreeMINCOPlannerConfig(horizon_s=4.0, samples_per_second=5.0)
+        built = build_tree_minco_from_scenario_tree(obs, tree, self.params, 8.0, cfg)
+        self.assertIsNotNone(built)
+        tm, bindings, res_mass = built
+        corridor = DrivableCorridor(obs.route_polyline, 3.0, 3.0)
+        obj = TreeTrajectoryObjective(
+            tm,
+            bindings,
+            self.params,
+            route_polyline=obs.route_polyline,
+            target_speed_mps=8.0,
+            corridor=corridor,
+            residual_probability_mass=res_mass,
+        )
+        z0 = TreeMINCOPlanner(self.params, cfg).build_initial_guess(tm, obs, 8.0)
+        rng = np.random.default_rng(123)
+        z = z0 + rng.normal(0.0, 0.08, size=z0.shape)
+        bridge = CppTreeObjectiveBridge(obj)
+
+        f_py, g_py = obj(z)
+        f_cpp, g_cpp = bridge.eval_and_grad(z)
+        self.assertLess(abs(f_py - f_cpp) / max(1.0, abs(f_py)), 1e-12)
+        self.assertLess(np.linalg.norm(g_py - g_cpp) / max(1.0, np.linalg.norm(g_py)), 1e-6)
+
+        # Also verify parity with active ALM multipliers + obstacle scaling.
+        _, _, _, _, tev = obj.evaluate_with_probabilities(z)
+        obj.update_alm_multipliers(tev, initial_rho=400.0, rho_scale=2.0, max_rho=5000.0, has_obstacle_failure=True)
+        f_py2, g_py2 = obj(z)
+        f_cpp2, g_cpp2 = bridge.eval_and_grad(z)
+        self.assertLess(abs(f_py2 - f_cpp2) / max(1.0, abs(f_py2)), 1e-12)
+        self.assertLess(np.linalg.norm(g_py2 - g_cpp2) / max(1.0, np.linalg.norm(g_py2)), 1e-6)
+
 
 if __name__ == "__main__":
     unittest.main()

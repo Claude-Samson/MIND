@@ -11,3 +11,4 @@
 *.pcd
 .idea
 /outputs
+planners/interactive_car/cpp/*.so
