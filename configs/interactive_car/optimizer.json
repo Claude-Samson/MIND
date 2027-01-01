@@ -1,0 +1,29 @@
+{
+  "backend": "scipy_lbfgs_b",
+  "horizon_s": 4.0,
+  "num_path_pieces": 4,
+  "num_time_pieces": 4,
+  "num_eval_samples": 41,
+  "optimize_time_allocation": true,
+  "max_iterations": 120,
+  "max_evaluations": 260,
+  "ftol": 1e-7,
+  "gtol": 1e-5,
+  "timeout_ms": 1000.0,
+  "alm_outer_iterations": 3,
+  "alm_initial_rho": 10.0,
+  "alm_rho_scale": 3.0,
+  "weights": {
+    "ref": 1.5,
+    "progress": 2.0,
+    "geom_smooth": 0.02,
+    "comfort_accel": 0.4,
+    "comfort_lat_accel": 0.8,
+    "comfort_jerk": 0.2,
+    "comfort_steer_rate": 1.5,
+    "obstacle": 150.0,
+    "lane": 120.0,
+    "terminal": 2.0,
+    "kinematic_bounds": 100.0
+  }
+}
