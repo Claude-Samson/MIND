@@ -1,0 +1,16 @@
+{
+  "model": "extended_kinematic_bicycle",
+  "reference_point": "rear_axle",
+  "wheelbase_m": 2.7,
+  "length_m": 4.7,
+  "width_m": 1.9,
+  "front_overhang_m": 0.9,
+  "rear_overhang_m": 1.1,
+  "max_speed_mps": 15.0,
+  "max_acceleration_mps2": 2.5,
+  "max_deceleration_mps2": 5.0,
+  "max_jerk_mps3": 4.0,
+  "max_steering_rad": 0.55,
+  "max_steering_rate_radps": 0.5,
+  "max_lateral_acceleration_mps2": 3.0
+}

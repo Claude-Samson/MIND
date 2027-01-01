@@ -25,7 +25,10 @@ CORE_DIFF_PATHS = [
     "planners/basic",
     "agent.py",
     "simulator.py",
-    "configs",
+    "configs/demo_1.json",
+    "configs/demo_2.json",
+    "configs/demo_3.json",
+    "configs/demo_4.json",
     "run_sim.py",
     "requirements.txt",
 ]
