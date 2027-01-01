@@ -24,11 +24,19 @@ from planners.interactive_car.aime.branch_policy import (
     BranchPolicyConfig,
     CovarianceGrowthBranchPolicy,
 )
+from planners.interactive_car.aime.interaction import (
+    EgoStrategySensitivityEvaluator,
+    EgoStrategySensitivityResult,
+    InteractionAwareBranchPolicy,
+    InteractionBranchConfig,
+    InteractionDetectorConfig,
+)
 from planners.interactive_car.aime.pruning import (
     PruningConfig,
     PruningResult,
     prune_and_merge_hypotheses,
 )
+from planners.interactive_car.vehicle.passenger_car import PassengerCarParams
 from planners.interactive_car.prediction.base import (
     PredictionProvider,
     validate_prediction_batch,
@@ -57,7 +65,7 @@ from planners.interactive_car.types import (
 class AIMEConfig:
     """Top-level configuration for ``AIMEExplorer``."""
 
-    mode: str = "strict"  # "strict" | "legacy_parity"
+    mode: str = "strict"  # "strict" | "legacy_parity" | "interaction_aware"
     horizon_s: float = 5.0
     sample_period_s: float = 0.1
     max_depth: int = 3
@@ -67,9 +75,10 @@ class AIMEConfig:
     time_budget_ms: float | None = None
     pruning: PruningConfig = field(default_factory=PruningConfig)
     branch_policy: BranchPolicyConfig = field(default_factory=BranchPolicyConfig)
+    interaction_branch: InteractionBranchConfig | None = None
 
     def __post_init__(self) -> None:
-        if self.mode not in ("strict", "legacy_parity"):
+        if self.mode not in ("strict", "legacy_parity", "interaction_aware"):
             raise ContractValidationError(f"Unknown AIMEConfig.mode '{self.mode}'")
         if self.horizon_s <= 0.0 or self.sample_period_s <= 0.0:
             raise ContractValidationError("horizon_s and sample_period_s must be > 0")
@@ -170,6 +179,59 @@ class AIMEConfig:
             ),
         )
 
+    @classmethod
+    def interaction_aware(
+        cls,
+        *,
+        horizon_s: float = 5.0,
+        sample_period_s: float = 0.1,
+        max_depth: int = 3,
+        max_total_nodes: int = 48,
+        max_leaf_nodes: int = 16,
+        max_prediction_calls: int = 24,
+        time_budget_ms: float | None = None,
+        detector: InteractionDetectorConfig | None = None,
+        interaction_branch: InteractionBranchConfig | None = None,
+        pruning: PruningConfig | None = None,
+    ) -> "AIMEConfig":
+        """M3 interaction-aware configuration (Topology -> Strategy Sensitivity -> Adaptive Branching)."""
+        plan_steps = max(1, int(round(horizon_s / sample_period_s)))
+        det_cfg = detector or InteractionDetectorConfig()
+        ib_cfg = interaction_branch or InteractionBranchConfig(
+            detector=det_cfg,
+            auxiliary_cov_policy=BranchPolicyConfig(
+                covariance_growth_ratio=9.0,
+                check_step_stride=2,
+                root_compare_index_offset=1,
+                horizon_steps=plan_steps,
+            ),
+        )
+        return cls(
+            mode="interaction_aware",
+            horizon_s=horizon_s,
+            sample_period_s=sample_period_s,
+            max_depth=max_depth,
+            max_total_nodes=max_total_nodes,
+            max_leaf_nodes=max_leaf_nodes,
+            max_prediction_calls=max_prediction_calls,
+            time_budget_ms=time_budget_ms,
+            pruning=pruning
+            or PruningConfig(
+                min_mode_probability=0.001,
+                min_joint_probability=0.001,
+                target_lane_distance_threshold_m=10.0,
+                target_lane_pruning_mode="soft_signal",
+                protect_safety_critical=True,
+                preserve_merged_probability=True,
+                require_same_order_tags_for_merge=True,
+                horizon_steps_for_topology=plan_steps,
+                use_interaction_topology=True,
+                interaction_detector=det_cfg,
+            ),
+            branch_policy=ib_cfg.auxiliary_cov_policy,
+            interaction_branch=ib_cfg,
+        )
+
 
 @dataclass
 class ExplorationReport:
@@ -187,6 +249,7 @@ class ExplorationReport:
     termination_reasons_count: dict[str, int]
     elapsed_ms: float
     warnings: list[str] = field(default_factory=list)
+    strategy_sensitivity: dict[str, EgoStrategySensitivityResult] = field(default_factory=dict)
 
 
 def _slice_hypothesis(
@@ -265,12 +328,19 @@ class AIMEExplorer:
         config: AIMEConfig | None = None,
         *,
         branch_policy: BranchPolicy | None = None,
+        vehicle_params: PassengerCarParams | None = None,
     ) -> None:
         self.config = config or AIMEConfig.strict()
-        self.branch_policy: BranchPolicy = (
-            branch_policy
-            if branch_policy is not None
-            else CovarianceGrowthBranchPolicy(self.config.branch_policy)
+        if branch_policy is not None:
+            self.branch_policy: BranchPolicy = branch_policy
+        elif self.config.mode == "interaction_aware":
+            self.branch_policy = InteractionAwareBranchPolicy(self.config.interaction_branch)
+        else:
+            self.branch_policy = CovarianceGrowthBranchPolicy(self.config.branch_policy)
+        self.sensitivity_evaluator: EgoStrategySensitivityEvaluator | None = (
+            EgoStrategySensitivityEvaluator(vehicle_params=vehicle_params)
+            if self.config.mode == "interaction_aware"
+            else None
         )
 
     def explore(
@@ -298,6 +368,7 @@ class AIMEExplorer:
         )
         branch_decisions: dict[str, BranchDecision] = {}
         pruning_reports: dict[str, PruningResult] = {}
+        strategy_sensitivity: dict[str, EgoStrategySensitivityResult] = {}
         warnings: list[str] = []
         prediction_calls = 0
 
@@ -407,6 +478,8 @@ class AIMEExplorer:
                     max_children_per_node=max_children_room,
                     max_pruned_probability_mass=cfg.pruning.max_pruned_probability_mass,
                     horizon_steps_for_topology=cfg.pruning.horizon_steps_for_topology,
+                    use_interaction_topology=cfg.pruning.use_interaction_topology,
+                    interaction_detector=cfg.pruning.interaction_detector,
                 )
                 prune_res = prune_and_merge_hypotheses(
                     batch,
@@ -430,6 +503,15 @@ class AIMEExplorer:
                     continue
 
                 # 5. Decide branch times for each retained child and expand ScenarioTree.
+                parent_sensitivity: EgoStrategySensitivityResult | None = None
+                if self.sensitivity_evaluator is not None and parent_node.is_root:
+                    parent_sensitivity = self.sensitivity_evaluator.evaluate(
+                        observation,
+                        [c.hypothesis for c in prune_res.retained],
+                        eval_horizon_s=cfg.horizon_s,
+                    )
+                    strategy_sensitivity[parent_node.node_id] = parent_sensitivity
+
                 child_specs: list[ChildExpansionSpec] = []
                 child_decisions: dict[str, BranchDecision] = {}
                 child_seg_steps: dict[str, int] = {}
@@ -438,14 +520,27 @@ class AIMEExplorer:
                 parent_sig_offsets = sigma_offsets_by_node[parent_node.node_id]
                 for idx, cand in enumerate(prune_res.retained):
                     child_id = f"d{parent_node.depth + 1}_{parent_node.node_id}_{idx}"
-                    decision = self.branch_policy.decide(
-                        cand.hypothesis,
-                        depth=parent_node.depth + 1,
-                        remaining_steps=remaining_steps,
-                        topology=cand.topology,
-                        safety_critical=cand.safety_critical,
-                        cumulative_sigma_offsets=parent_sig_offsets or None,
-                    )
+                    if isinstance(self.branch_policy, InteractionAwareBranchPolicy):
+                        decision = self.branch_policy.decide(
+                            cand.hypothesis,
+                            depth=parent_node.depth + 1,
+                            remaining_steps=remaining_steps,
+                            topology=cand.topology,
+                            safety_critical=cand.safety_critical,
+                            cumulative_sigma_offsets=parent_sig_offsets or None,
+                            sensitivity=parent_sensitivity,
+                            interaction_summary=cand.interaction_summary,
+                            ego_id=observation.ego.actor_id,
+                        )
+                    else:
+                        decision = self.branch_policy.decide(
+                            cand.hypothesis,
+                            depth=parent_node.depth + 1,
+                            remaining_steps=remaining_steps,
+                            topology=cand.topology,
+                            safety_critical=cand.safety_critical,
+                            cumulative_sigma_offsets=parent_sig_offsets or None,
+                        )
                     child_decisions[child_id] = decision
 
                     # If provider is one-shot, keep the full remaining horizon segment
@@ -480,7 +575,11 @@ class AIMEExplorer:
                             timestamp=seg_end,
                             segment_start_s=seg_start,
                             segment_end_s=seg_end,
-                            topology_signature=cand.topology.signature,
+                            topology_signature=(
+                                cand.interaction_summary.signature
+                                if cand.interaction_summary is not None
+                                else cand.topology.signature
+                            ),
                             branch_context_id=child_id,
                             safety_critical=cand.safety_critical,
                             merged_from=list(cand.merged_from),
@@ -548,4 +647,5 @@ class AIMEExplorer:
             termination_reasons_count=reason_counts,
             elapsed_ms=_elapsed_ms(),
             warnings=warnings,
+            strategy_sensitivity=strategy_sensitivity,
         )

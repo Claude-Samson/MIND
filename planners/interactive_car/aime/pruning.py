@@ -13,8 +13,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import math
+from typing import Any
 
 import numpy as np
+
+from planners.interactive_car.aime.interaction import (
+    InteractionDetectorConfig,
+    InteractionTopologySummary,
+    analyze_interaction_topology,
+    interaction_topologies_compatible,
+)
 
 from planners.interactive_car.aime.probability import (
     ParentProbabilityAccounting,
@@ -73,6 +81,10 @@ class PruningConfig:
     max_children_per_node: int | None = None
     max_pruned_probability_mass: float | None = None
     horizon_steps_for_topology: int | None = None
+    use_interaction_topology: bool = False
+    interaction_detector: InteractionDetectorConfig = field(
+        default_factory=InteractionDetectorConfig
+    )
 
     def __post_init__(self) -> None:
         if self.target_lane_pruning_mode not in ("soft_signal", "hard_prune", "disabled"):
@@ -99,6 +111,7 @@ class RetainedCandidate:
     safety_critical: bool
     target_lane_distance_m: float | None
     relevance_score: float
+    interaction_summary: InteractionTopologySummary | None = None
 
 
 @dataclass
@@ -201,12 +214,23 @@ def prune_and_merge_hypotheses(
     for hyp in ordered:
         cond_p = probs_map[hyp.mode_id]
         joint_p = parent_joint_probability * cond_p
-        topo = compute_relative_angle_topology(
-            hyp,
-            ego_id=ego_id,
-            horizon_steps=cfg.horizon_steps_for_topology,
-        )
-        safety_crit = _is_safety_critical(hyp, topo, cfg)
+        inter_summary: InteractionTopologySummary | None = None
+        if cfg.use_interaction_topology:
+            inter_summary = analyze_interaction_topology(
+                hyp,
+                ego_id=ego_id,
+                horizon_steps=cfg.horizon_steps_for_topology,
+                config=cfg.interaction_detector,
+            )
+            topo = inter_summary.base_topology
+            safety_crit = _is_safety_critical(hyp, topo, cfg) or inter_summary.is_safety_critical
+        else:
+            topo = compute_relative_angle_topology(
+                hyp,
+                ego_id=ego_id,
+                horizon_steps=cfg.horizon_steps_for_topology,
+            )
+            safety_crit = _is_safety_critical(hyp, topo, cfg)
         lane_dist, ego_sigma = _ego_terminal_target_lane_dist(
             hyp, ego_id, route_polyline, cfg.horizon_steps_for_topology
         )
@@ -248,6 +272,7 @@ def prune_and_merge_hypotheses(
                 safety_critical=safety_crit,
                 target_lane_distance_m=lane_dist,
                 relevance_score=relevance,
+                interaction_summary=inter_summary,
             )
         )
 
@@ -259,14 +284,27 @@ def prune_and_merge_hypotheses(
         rep = remaining[0]
         next_remaining: list[RetainedCandidate] = []
         for other in remaining[1:]:
-            compat = topologies_compatible(
-                rep.topology,
-                other.topology,
-                angle_threshold_rad=cfg.merge_angle_threshold_rad,
-                require_same_order_tags=cfg.require_same_order_tags_for_merge,
-                tags1=rep.hypothesis.interaction_tags,
-                tags2=other.hypothesis.interaction_tags,
-            )
+            if (
+                cfg.use_interaction_topology
+                and rep.interaction_summary is not None
+                and other.interaction_summary is not None
+            ):
+                compat = interaction_topologies_compatible(
+                    rep.interaction_summary,
+                    other.interaction_summary,
+                    angle_threshold_rad=cfg.merge_angle_threshold_rad,
+                    tags1=rep.hypothesis.interaction_tags,
+                    tags2=other.hypothesis.interaction_tags,
+                )
+            else:
+                compat = topologies_compatible(
+                    rep.topology,
+                    other.topology,
+                    angle_threshold_rad=cfg.merge_angle_threshold_rad,
+                    require_same_order_tags=cfg.require_same_order_tags_for_merge,
+                    tags1=rep.hypothesis.interaction_tags,
+                    tags2=other.hypothesis.interaction_tags,
+                )
             if compat:
                 rep.merged_from.append(other.hypothesis.mode_id)
                 rep.safety_critical = rep.safety_critical or other.safety_critical
