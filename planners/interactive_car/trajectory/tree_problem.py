@@ -595,10 +595,11 @@ class TreeTrajectoryObjective:
         self.default_probs = np.array([b.joint_probability for b in self.bindings], dtype=np.float64)
 
         # Optional outer-loop Augmented Lagrangian state (inactive when alm_rho == 0.0).
+        # 13 columns per knot: 0..10 knotwise kinematics + 11..12 discrete longitudinal FD jerk.
         self.alm_rho: float = 0.0
         self.alm_obs_scale: float = 1.0
         self.alm_kin_lambda: dict[str, np.ndarray] = {
-            eid: np.zeros((tree_minco.layouts[eid].rel_times.shape[0], 11), dtype=np.float64)
+            eid: np.zeros((tree_minco.layouts[eid].rel_times.shape[0], 13), dtype=np.float64)
             for eid in tree_minco.edge_order
         }
 
@@ -609,16 +610,17 @@ class TreeTrajectoryObjective:
             lam.fill(0.0)
 
     def _kinematic_constraint_matrix(self, ev: PathTimeEvaluation) -> tuple[np.ndarray, np.ndarray]:
-        """Return ``(g[N, 11], j_norm[N])`` of smooth kinematic inequalities ``g <= 0``."""
+        """Return ``(g[N, 13], j_norm[N])`` of smooth kinematic + discrete-FD-jerk inequalities ``g <= 0``."""
         p = self.params
         N = ev.rel_times.shape[0]
-        g = np.empty((N, 11), dtype=np.float64)
+        g = np.empty((N, 13), dtype=np.float64)
         a_min_b = 0.95 * p.min_acceleration_mps2
         a_max_b = 0.95 * p.max_acceleration_mps2
         d_b = 0.95 * p.max_steering_rad
         ay_b = 0.95 * p.max_lateral_acceleration_mps2
         sr_b = 0.80 * p.max_steering_rate_radps
         j_b = 0.72 * p.max_jerk_mps3
+        j_fd_b = 0.88 * p.max_jerk_mps3
         j_norm = np.sqrt(np.sum(ev.jerk_vec**2, axis=-1) + 1e-8)
 
         g[:, 0] = -ev.speed
@@ -632,6 +634,13 @@ class TreeTrajectoryObjective:
         g[:, 8] = -ev.steering_rate - sr_b
         g[:, 9] = ev.steering_rate - sr_b
         g[:, 10] = j_norm - j_b
+        if N >= 2:
+            dt = np.maximum(np.diff(ev.rel_times), 1e-6)
+            fd_j = np.diff(ev.accel_lon) / dt
+            g[:-1, 11] = fd_j - j_fd_b
+            g[:-1, 12] = -fd_j - j_fd_b
+        g[-1, 11] = -1.0
+        g[-1, 12] = -1.0
         return g, j_norm
 
     def _eval_edge_alm_kinematic(
@@ -639,7 +648,7 @@ class TreeTrajectoryObjective:
         eid: str,
         ev: PathTimeEvaluation,
     ) -> tuple[float, dict[str, np.ndarray]]:
-        """Exact Augmented Lagrangian kinematic penalty & analytical gradients for one edge."""
+        """Exact Augmented Lagrangian kinematic + discrete-FD-jerk penalty & analytical gradients."""
         N = ev.rel_times.shape[0]
         zero_1d = np.zeros(N, dtype=np.float64)
         zero_2d = np.zeros((N, 2), dtype=np.float64)
@@ -662,15 +671,27 @@ class TreeTrajectoryObjective:
                 "ay": zero_1d, "sr": zero_1d, "jvec": zero_2d,
             }
 
-        cost = float(0.5 * rho * np.sum(qw[:, None] * (pos * pos)))
-        # dL/dg = qw * rho * max(0, g + lam / rho)
-        dg = (rho * qw)[:, None] * pos
+        cost = float(0.5 * rho * np.sum(qw[:, None] * (pos[:, :11] * pos[:, :11])))
+        # dL/dg = qw * rho * max(0, g + lam / rho) for knotwise cols 0..10
+        dg = (rho * qw)[:, None] * pos[:, :11]
         g_v = -dg[:, 0] + dg[:, 1]
         g_a = -dg[:, 2] + dg[:, 3]
         g_delta = -dg[:, 4] + dg[:, 5]
         g_ay = -dg[:, 6] + dg[:, 7]
         g_sr = -dg[:, 8] + dg[:, 9]
         g_jvec = (dg[:, 10] / j_norm)[:, None] * ev.jerk_vec
+
+        # Discrete longitudinal FD jerk cols 11..12 weighted by interval dt_k.
+        if N >= 2:
+            dt = np.maximum(np.diff(ev.rel_times), 1e-6)
+            p11 = pos[:-1, 11]
+            p12 = pos[:-1, 12]
+            if np.any(p11 > 0.0) or np.any(p12 > 0.0):
+                cost += float(0.5 * rho * np.sum(dt * (p11 * p11 + p12 * p12)))
+                da_pair = rho * (p11 - p12)
+                g_a[1:] += da_pair
+                g_a[:-1] -= da_pair
+
         return cost, {
             "v": g_v, "a": g_a, "delta": g_delta,
             "ay": g_ay, "sr": g_sr, "jvec": g_jvec,
@@ -1515,7 +1536,8 @@ class TreeMINCOPlanner:
             )
 
         def _evaluate_and_verify(z_vec: np.ndarray):
-            _, _, _, bd, t_ev = obj.evaluate_with_probabilities(z_vec)
+            # Forward-only TreeMINCO evaluation (avoids redundant Python backward gradient pass).
+            t_ev = tree_minco.evaluate(z_vec)
             cont_errs = self._measure_branch_continuity(tree_minco, t_ev)
             r_ev = t_ev.edge_evals[tree_minco.root_edge_id].eval_data
             sp_traj = r_ev.to_ego_trajectory(coordinate_frame=observation.coordinate_frame)
@@ -1563,7 +1585,7 @@ class TreeMINCOPlanner:
                     )
                     if s_rep.min_obstacle_clearance_m < cfg.verifier.min_obstacle_clearance_m:
                         has_obs_fail = True
-            return bd, t_ev, cont_errs, sp_traj, p_err, s_trajs, s_reps, failed, has_obs_fail, viol_score
+            return None, t_ev, cont_errs, sp_traj, p_err, s_trajs, s_reps, failed, has_obs_fail, viol_score
 
         cur_Z = opt_res.variables.copy()
         (
@@ -1579,6 +1601,54 @@ class TreeMINCOPlanner:
             best_viol_score,
         ) = _evaluate_and_verify(cur_Z)
         best_opt_res = opt_res
+
+        # Multi-start escape (C++ only, ~4ms/start): when Start #0 fails SafetyVerifier,
+        # try hold-speed and cautious-yield initial profiles before ALM polishing.
+        if (failed_scenarios or prefix_rollout_err > cfg.max_rollout_pos_error_m) and cpp_bridge is not None:
+            v0 = float(observation.ego.speed)
+            alt_speeds = [
+                max(0.2, min(v0, v_target)),
+                max(0.1, min(0.5 * v0, 0.4 * v_target)),
+            ]
+            alt_lbfgs = LBFGSConfig(
+                max_iterations=min(cfg.lbfgs.max_iterations, 150),
+                max_evaluations=min(cfg.lbfgs.max_evaluations, 300),
+                max_cor=cfg.lbfgs.max_cor,
+                ftol=cfg.lbfgs.ftol,
+                gtol=cfg.lbfgs.gtol,
+                timeout_ms=min(float(cfg.lbfgs.timeout_ms), 120.0) if cfg.lbfgs.timeout_ms else 120.0,
+            )
+            for v_alt in alt_speeds:
+                if abs(v_alt - v_target) < 0.35:
+                    continue
+                z_alt = self.build_initial_guess(tree_minco, observation, v_alt)
+                alt_res = cpp_bridge.solve_lbfgs(
+                    z_alt, var_scales, alt_lbfgs, warm_start_source=f"multi_start_v{v_alt:.1f}"
+                )
+                if alt_res.variables is None or not np.isfinite(alt_res.variables).all():
+                    continue
+                alt_pack = _evaluate_and_verify(alt_res.variables)
+                a_failed = alt_pack[7]
+                a_perr = alt_pack[4]
+                a_vscore = alt_pack[9]
+                a_accepted = (not a_failed) and (a_perr <= cfg.max_rollout_pos_error_m)
+                if a_accepted or a_vscore < best_viol_score:
+                    cur_Z = alt_res.variables.copy()
+                    best_opt_res = alt_res
+                    (
+                        breakdown,
+                        tree_eval,
+                        continuity_errs,
+                        shared_prefix_traj,
+                        prefix_rollout_err,
+                        scenario_trajs,
+                        safety_reports,
+                        failed_scenarios,
+                        has_obs_fail,
+                        best_viol_score,
+                    ) = alt_pack
+                if a_accepted:
+                    break
 
         # Outer-loop Augmented Lagrangian (ALM) polishing ONLY when Round 0 is rejected by SafetyVerifier.
         if (failed_scenarios or prefix_rollout_err > cfg.max_rollout_pos_error_m) and cfg.alm_max_outer_iterations > 0:
@@ -1644,6 +1714,9 @@ class TreeMINCOPlanner:
                     has_obs_fail = cand_pack[8]
                 if cand_accepted:
                     break
+
+        # Compute full auditable TreeCostBreakdown ONCE on the final selected decision vector.
+        _, _, _, breakdown, _ = obj.evaluate_with_probabilities(cur_Z)
 
         if failed_scenarios:
             status = PlannerStatus.SAFETY_REJECTED

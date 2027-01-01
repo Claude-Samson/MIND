@@ -150,6 +150,80 @@ class TestInteractiveCarPlannerIntegration(unittest.TestCase):
         self.assertIsNotNone(out2.consistency_warning)
         self.assertIn("mismatch", out2.consistency_warning)
 
+    def test_tier1_verified_prefix_reuse_and_tier2_on_unsafe_wall(self):
+        from planners.interactive_car.safety import StaticObstacle
+        from planners.interactive_car.trajectory.tree_problem import TreeMINCOPlanReport
+        from planners.interactive_car.vehicle import OrientedBox2D
+
+        provider = DeterministicMockProvider(
+            MockScenarioConfig(scenario_kind="straight", supports_conditioned=False)
+        )
+        planner = InteractiveCarPlanner(self.cfg, provider)
+        route = np.array([[0.0, 0.0], [60.0, 0.0]], dtype=np.float64)
+        obs0 = ObservationFrame(
+            timestamp=0.0,
+            coordinate_frame="world",
+            ego=EgoObservation(0.0, 0.0, 0.0, 0.0, 6.0, 0.0, 0.0),
+            actors=[],
+            route_polyline=route,
+            source_id="tier1_test",
+            target_speed_mps=6.0,
+        )
+        out0 = planner.plan_cycle(obs0)
+        self.assertEqual(out0.result.status, PlannerStatus.SUCCESS)
+
+        # Simulate a transient solver rejection at t=0.1s while ego remains consistent on the open road:
+        # Tier-1 should re-verify and reuse the remaining verified shared prefix smoothly.
+        orig_plan = planner.tree_planner.plan
+        planner.tree_planner.plan = lambda *a, **kw: TreeMINCOPlanReport(
+            status=PlannerStatus.OPTIMIZATION_TIMEOUT,
+            shared_prefix_trajectory=None,
+            scenario_trajectories={},
+            shared_prefix_rollout_error_m=float("inf"),
+            branch_continuity_max_errors={},
+            cost_breakdown=None,
+            optimization_result=None,
+            scenario_safety_reports={},
+            optimized_scenario_ids=(),
+            verified_scenario_ids=(),
+            tree_minco=None,
+            decision_variables=None,
+            edge_topology_signatures={},
+            elapsed_ms=5.0,
+            fallback_reason="OPTIMIZATION_TIMEOUT",
+        )
+        obs1 = ObservationFrame(
+            timestamp=0.1,
+            coordinate_frame="world",
+            ego=EgoObservation(0.1, 0.6, 0.0, 0.0, 6.0, 0.0, 0.0),
+            actors=[],
+            route_polyline=route,
+            source_id="tier1_test",
+            target_speed_mps=6.0,
+        )
+        out1 = planner.plan_cycle(obs1)
+        self.assertTrue(out1.used_fallback)
+        self.assertEqual(out1.control.source, "verified_prefix_reuse")
+        self.assertIn("tier1_verified_prefix_reuse", out1.result.fallback_reason)
+
+        # Now place an unavoidable wall right ahead on the remaining prefix -> Tier-1 MUST reject it
+        # via SafetyVerifier and drop cleanly to Tier-2 braking fallback!
+        wall = [StaticObstacle("wall", OrientedBox2D(2.5, 0.0, 0.0, 1.5, 6.0))]
+        obs2 = ObservationFrame(
+            timestamp=0.2,
+            coordinate_frame="world",
+            ego=EgoObservation(0.2, 1.2, 0.0, 0.0, 6.0, 0.0, 0.0),
+            actors=[],
+            route_polyline=route,
+            source_id="tier1_test",
+            target_speed_mps=6.0,
+        )
+        out2 = planner.plan_cycle(obs2, static_obstacles=wall)
+        self.assertTrue(out2.used_fallback)
+        self.assertEqual(out2.control.source, "fallback")
+        self.assertLess(out2.control.acceleration_mps2, 0.0)
+        planner.tree_planner.plan = orig_plan
+
     def test_native_existing_simulator_runs_interactive_car_agent_on_argo2_demo_1(self):
         from planners.interactive_car.agent_adapter import InteractiveCarAgent
         from simulator import Simulator

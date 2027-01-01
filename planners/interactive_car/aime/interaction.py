@@ -205,16 +205,16 @@ def detect_interaction_events(
         if aid == ego_id:
             continue
         exo_pos = exo_traj.positions[:n]
-        exo_vel, exo_hdg = _infer_velocities_and_headings(exo_traj)
-        exo_vel = exo_vel[:n]
-        exo_hdg = exo_hdg[:n]
-        exo_spd = np.linalg.norm(exo_vel, axis=-1)
-
         rel_pos = exo_pos - ego_pos
         center_dists = np.linalg.norm(rel_pos, axis=-1)
         min_clr = float(np.min(center_dists))
         if min_clr > cfg.interaction_radius_m:
             continue
+
+        exo_vel, exo_hdg = _infer_velocities_and_headings(exo_traj)
+        exo_vel = exo_vel[:n]
+        exo_hdg = exo_hdg[:n]
+        exo_spd = np.linalg.norm(exo_vel, axis=-1)
 
         # Local ego-frame longitudinal & lateral coordinates of exo over time.
         lon = np.sum(rel_pos * ego_fwd, axis=-1)

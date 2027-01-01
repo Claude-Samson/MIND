@@ -179,8 +179,11 @@ def dynamic_circles_from_hypothesis(
         else:
             hdg = np.zeros(N, dtype=np.float64)
 
-        sig_src = traj.max_sigma()
-        sig = np.interp(ts_eval, t_src, sig_src) if sig_src is not None else np.zeros(N, dtype=np.float64)
+        if sigma_inflation > 0.0:
+            sig_src = traj.max_sigma()
+            sig = np.interp(ts_eval, t_src, sig_src) if sig_src is not None else np.zeros(N, dtype=np.float64)
+        else:
+            sig = np.zeros(N, dtype=np.float64)
 
         length = float(traj.shape_length) if traj.shape_length is not None else default_length
         width = float(traj.shape_width) if traj.shape_width is not None else default_width

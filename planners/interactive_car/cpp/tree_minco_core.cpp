@@ -1073,6 +1073,27 @@ struct TreeProblemContext {
             double alm_ay_b = 0.95 * max_lat_accel;
             double alm_sr_b = 0.80 * max_steer_rate;
             double alm_j_b = 0.72 * max_jerk;
+            double alm_j_fd_b = 0.88 * max_jerk;
+
+            // Precompute discrete longitudinal FD jerk ALM gradients on this edge (cols 11..12).
+            std::vector<double> alm_fd_ga(N, 0.0);
+            if (alm_rho > 0.0 && alm_kin_lambda != nullptr && N >= 2) {
+                for (int k = 0; k < N - 1; ++k) {
+                    const double* lam = alm_kin_lambda + (alm_edge_offsets[e] + k) * 13;
+                    double dt = std::max(em.rel_times[k + 1] - em.rel_times[k], 1e-6);
+                    double fd_j = (ef.accel_lon[k + 1] - ef.accel_lon[k]) / dt;
+                    double sh11 = (fd_j - alm_j_fd_b) + lam[11] / alm_rho;
+                    double sh12 = (-fd_j - alm_j_fd_b) + lam[12] / alm_rho;
+                    double p11 = (sh11 > 0.0) ? sh11 : 0.0;
+                    double p12 = (sh12 > 0.0) ? sh12 : 0.0;
+                    if (p11 > 0.0 || p12 > 0.0) {
+                        alm_total += 0.5 * alm_rho * dt * (p11 * p11 + p12 * p12);
+                        double da_pair = alm_rho * (p11 - p12);
+                        alm_fd_ga[k + 1] += da_pair;
+                        alm_fd_ga[k] -= da_pair;
+                    }
+                }
+            }
 
             for (int k = 0; k < N; ++k) {
                 double gp0x = p_e * g.nr_pos[2 * k] + total_rk_w * g.rk_pos[2 * k];
@@ -1081,7 +1102,7 @@ struct TreeProblemContext {
                 double gp1y = p_e * g.nr_ps[2 * k + 1] + total_rk_w * g.rk_ps[2 * k + 1];
                 double gs1_k = p_e * g.nr_sdot[k];
                 double gv = p_e * g.nr_v[k] + total_rk_w * g.rk_v[k];
-                double ga = p_e * g.nr_a[k] + total_rk_w * g.rk_a[k];
+                double ga = p_e * g.nr_a[k] + total_rk_w * g.rk_a[k] + alm_fd_ga[k];
                 double gay = p_e * g.nr_ay[k] + total_rk_w * g.rk_ay[k];
                 double gjx = p_e * g.nr_jvec[2 * k] + total_rk_w * g.rk_jvec[2 * k];
                 double gjy = p_e * g.nr_jvec[2 * k + 1] + total_rk_w * g.rk_jvec[2 * k + 1];
@@ -1106,9 +1127,9 @@ struct TreeProblemContext {
                     gv += dJ_dR_res * (2.0 * residual_speed_w * em.quad_w[k] * ef.speed[k]);
                 }
 
-                // Optional ALM kinematic constraints
+                // Optional ALM kinematic constraints (cols 0..10)
                 if (alm_rho > 0.0 && alm_kin_lambda != nullptr) {
-                    const double* lam = alm_kin_lambda + (alm_edge_offsets[e] + k) * 11;
+                    const double* lam = alm_kin_lambda + (alm_edge_offsets[e] + k) * 13;
                     double qw = em.quad_w[k];
                     double jx = ef.jerk_vec[2 * k], jy = ef.jerk_vec[2 * k + 1];
                     double jn = std::sqrt(jx * jx + jy * jy + 1e-8);
@@ -1881,6 +1902,406 @@ int tree_minco_solve_lbfgs(
         ctx, x0, scales, max_iters, max_evals, max_cor,
         ftol, gtol, timeout_ms, x_out, out_stats
     );
+}
+
+// ============================================================================
+// C++17 Exact SafetyVerifier Core (OBB SAT + 4-corner corridor + 2D TTC + §9.3)
+// ============================================================================
+
+namespace {
+
+inline double wrap_angle_cpp(double a) {
+    double r = std::fmod(a + kPi, 2.0 * kPi);
+    if (r < 0.0) r += 2.0 * kPi;
+    return r - kPi;
+}
+
+inline double point_to_seg_dist_cpp(double px, double py, double ax, double ay, double bx, double by) {
+    double abx = bx - ax, aby = by - ay;
+    double len2 = abx * abx + aby * aby;
+    if (len2 <= 1e-12) return std::hypot(px - ax, py - ay);
+    double t = ((px - ax) * abx + (py - ay) * aby) / len2;
+    if (t < 0.0) t = 0.0;
+    else if (t > 1.0) t = 1.0;
+    return std::hypot(px - (ax + t * abx), py - (ay + t * aby));
+}
+
+struct OBB2D {
+    double cx, cy, hdg, len, wid;
+    double cos_h, sin_h, br;
+    double corners[4][2];
+
+    void init(double cx_, double cy_, double hdg_, double len_, double wid_) {
+        cx = cx_; cy = cy_; hdg = hdg_; len = len_; wid = wid_;
+        cos_h = std::cos(hdg);
+        sin_h = std::sin(hdg);
+        br = 0.5 * std::hypot(len, wid);
+        double hl = 0.5 * len, hw = 0.5 * wid;
+        double hlc = hl * cos_h, hls = hl * sin_h;
+        double hws = hw * sin_h, hwc = hw * cos_h;
+        corners[0][0] = cx + hlc - hws; corners[0][1] = cy + hls + hwc;
+        corners[1][0] = cx - hlc - hws; corners[1][1] = cy - hls + hwc;
+        corners[2][0] = cx - hlc + hws; corners[2][1] = cy - hls - hwc;
+        corners[3][0] = cx + hlc + hws; corners[3][1] = cy + hls - hwc;
+    }
+};
+
+double obb_signed_distance_cpp(const OBB2D& a, const OBB2D& b) {
+    const double axes[4][2] = {
+        {a.cos_h, a.sin_h},
+        {-a.sin_h, a.cos_h},
+        {b.cos_h, b.sin_h},
+        {-b.sin_h, b.cos_h}
+    };
+    double max_sep = -std::numeric_limits<double>::infinity();
+    bool separated = false;
+    for (int k = 0; k < 4; ++k) {
+        double ax = axes[k][0], ay = axes[k][1];
+        double pa0 = a.corners[0][0] * ax + a.corners[0][1] * ay;
+        double pa1 = a.corners[1][0] * ax + a.corners[1][1] * ay;
+        double pa2 = a.corners[2][0] * ax + a.corners[2][1] * ay;
+        double pa3 = a.corners[3][0] * ax + a.corners[3][1] * ay;
+        double min_a = std::min({pa0, pa1, pa2, pa3});
+        double max_a = std::max({pa0, pa1, pa2, pa3});
+
+        double pb0 = b.corners[0][0] * ax + b.corners[0][1] * ay;
+        double pb1 = b.corners[1][0] * ax + b.corners[1][1] * ay;
+        double pb2 = b.corners[2][0] * ax + b.corners[2][1] * ay;
+        double pb3 = b.corners[3][0] * ax + b.corners[3][1] * ay;
+        double min_b = std::min({pb0, pb1, pb2, pb3});
+        double max_b = std::max({pb0, pb1, pb2, pb3});
+
+        double gap = std::max(min_b - max_a, min_a - max_b);
+        if (gap > 0.0) separated = true;
+        if (gap > max_sep) max_sep = gap;
+    }
+    if (!separated) return max_sep;
+
+    double min_d = std::numeric_limits<double>::infinity();
+    for (int i = 0; i < 4; ++i) {
+        for (int j = 0; j < 4; ++j) {
+            int jn = (j + 1) & 3;
+            double d1 = point_to_seg_dist_cpp(
+                a.corners[i][0], a.corners[i][1],
+                b.corners[j][0], b.corners[j][1],
+                b.corners[jn][0], b.corners[jn][1]
+            );
+            if (d1 < min_d) min_d = d1;
+            double d2 = point_to_seg_dist_cpp(
+                b.corners[i][0], b.corners[i][1],
+                a.corners[j][0], a.corners[j][1],
+                a.corners[jn][0], a.corners[jn][1]
+            );
+            if (d2 < min_d) min_d = d2;
+        }
+    }
+    return min_d;
+}
+
+inline double compute_ttc_2d_cpp(
+    double ex, double ey, double evx, double evy,
+    double ox, double oy, double ovx, double ovy,
+    double comb_r, double max_ttc
+) {
+    double dpx = ox - ex, dpy = oy - ey;
+    double dvx = ovx - evx, dvy = ovy - evy;
+    double R = std::max(0.0, comb_r);
+    double c = dpx * dpx + dpy * dpy - R * R;
+    if (c <= 0.0) return 0.0;
+    double a = dvx * dvx + dvy * dvy;
+    double b = 2.0 * (dpx * dvx + dpy * dvy);
+    if (a <= 1e-12 || b >= 0.0) return -1.0;
+    double disc = b * b - 4.0 * a * c;
+    if (disc < 0.0) return -1.0;
+    double t_hit = (-b - std::sqrt(disc)) / (2.0 * a);
+    if (t_hit >= 0.0 && t_hit <= max_ttc) return t_hit;
+    return -1.0;
+}
+
+}  // namespace
+
+void safety_verify_core(
+    int T_in,
+    const double* ts_in,          // [T_in]
+    const double* states_in,      // [T_in * 6]
+    const double* cfg_scalars,    // [18]: veh_len, veh_wid, center_off, min_obs_clr, unc_sig_inf,
+                                  //       max_sub_dt, max_sp_step, max_hdg_step, lead_lat_thr, max_ttc,
+                                  //       d0, tau, b_e, b_l, d_unc_scale, corr_hw_l, corr_hw_r, unused
+    int K_corr, const double* corr_poly,  // [K_corr * 2]
+    int N_stat, const double* stat_boxes, // [N_stat * 5]: cx, cy, hdg, len, wid
+    int N_scen,
+    const int* scen_actor_offsets,  // [N_scen + 1]
+    const int* actor_pt_offsets,    // [N_actors + 1]
+    const double* actor_dims,       // [N_actors * 2]: len, wid
+    const double* actor_ts,         // [total_pts]
+    const double* actor_pos,        // [total_pts * 2]
+    const double* actor_vel,        // [total_pts * 2]
+    const double* actor_hdg,        // [total_pts] (unwrapped!)
+    const double* actor_sig,        // [total_pts]
+    // Outputs:
+    double* out_global,             // [4]: min_lane_clr, stat_min_clr, stat_worst_idx, stat_worst_t
+    int* out_resample_meta,         // [1]: num_eval_samples
+    double* out_max_eval_dt,        // [1]: max_eval_dt
+    double* out_scen_metrics,       // [N_scen * 4]: min_clr, worst_t, min_ttc (-1 if none), min_dyn_margin
+    int* out_scen_worst_actor       // [N_scen]: actor index local to scenario (-1 if none)
+) {
+    const double veh_len = cfg_scalars[0];
+    const double veh_wid = cfg_scalars[1];
+    const double center_off = cfg_scalars[2];
+    const double min_obs_clr = cfg_scalars[3];
+    const double unc_inf = cfg_scalars[4];
+    const double max_sub_dt = std::max(cfg_scalars[5], 1e-6);
+    const double max_sp_step = std::max(cfg_scalars[6], 1e-6);
+    const double max_hdg_step = std::max(cfg_scalars[7], 1e-6);
+    const double lead_lat_thr = cfg_scalars[8];
+    const double max_ttc = cfg_scalars[9];
+    const double d0 = cfg_scalars[10];
+    const double tau_r = cfg_scalars[11];
+    const double b_e = cfg_scalars[12];
+    const double b_l = cfg_scalars[13];
+    const double d_unc_sc = cfg_scalars[14];
+    const double corr_hw_l = cfg_scalars[15];
+    const double corr_hw_r = cfg_scalars[16];
+
+    // 1) Adaptive dense resampling matching _resample_ego_trajectory exactly.
+    std::vector<double> ev_t;
+    std::vector<double> ev_x, ev_y, ev_v, ev_psi;
+    ev_t.reserve(T_in * 4);
+    ev_x.reserve(T_in * 4); ev_y.reserve(T_in * 4);
+    ev_v.reserve(T_in * 4); ev_psi.reserve(T_in * 4);
+
+    double max_eval_dt = 0.0;
+    ev_t.push_back(ts_in[0]);
+    ev_x.push_back(states_in[0]);
+    ev_y.push_back(states_in[1]);
+    ev_v.push_back(states_in[2]);
+    ev_psi.push_back(states_in[3]);
+
+    for (int i = 0; i < T_in - 1; ++i) {
+        const double* s0 = states_in + 6 * i;
+        const double* s1 = states_in + 6 * (i + 1);
+        double dt = ts_in[i + 1] - ts_in[i];
+        double ds = std::hypot(s1[0] - s0[0], s1[1] - s0[1]);
+        double dpsi = wrap_angle_cpp(s1[3] - s0[3]);
+        int n_sub = std::max({
+            1,
+            static_cast<int>(std::ceil(dt / max_sub_dt)),
+            static_cast<int>(std::ceil(ds / max_sp_step)),
+            static_cast<int>(std::ceil(std::abs(dpsi) / max_hdg_step))
+        });
+        if (dt / n_sub > max_eval_dt) max_eval_dt = dt / n_sub;
+        for (int j = 1; j <= n_sub; ++j) {
+            double alpha = static_cast<double>(j) / n_sub;
+            ev_t.push_back(ts_in[i] + alpha * dt);
+            ev_x.push_back((1.0 - alpha) * s0[0] + alpha * s1[0]);
+            ev_y.push_back((1.0 - alpha) * s0[1] + alpha * s1[1]);
+            ev_v.push_back((1.0 - alpha) * s0[2] + alpha * s1[2]);
+            ev_psi.push_back(wrap_angle_cpp(s0[3] + alpha * dpsi));
+        }
+    }
+
+    const int T_ev = static_cast<int>(ev_t.size());
+    out_resample_meta[0] = T_ev;
+    out_max_eval_dt[0] = max_eval_dt;
+
+    // Build ego OBBs + AABB envelope
+    std::vector<OBB2D> ego_boxes(T_ev);
+    double xmin = std::numeric_limits<double>::infinity();
+    double xmax = -std::numeric_limits<double>::infinity();
+    double ymin = std::numeric_limits<double>::infinity();
+    double ymax = -std::numeric_limits<double>::infinity();
+    for (int k = 0; k < T_ev; ++k) {
+        double c = std::cos(ev_psi[k]), s = std::sin(ev_psi[k]);
+        ego_boxes[k].init(ev_x[k] + center_off * c, ev_y[k] + center_off * s, ev_psi[k], veh_len, veh_wid);
+        if (ev_x[k] < xmin) xmin = ev_x[k];
+        if (ev_x[k] > xmax) xmax = ev_x[k];
+        if (ev_y[k] < ymin) ymin = ev_y[k];
+        if (ev_y[k] > ymax) ymax = ev_y[k];
+    }
+
+    // 2) Exact 4-corner corridor clearance (crop long corridor safely with +-15m margin)
+    double min_lane_clr = std::numeric_limits<double>::infinity();
+    if (K_corr >= 2 && corr_poly != nullptr) {
+        int c_lo = 0, c_hi = K_corr;
+        if (K_corr > 40) {
+            int first = -1, last = -1;
+            for (int i = 0; i < K_corr; ++i) {
+                double px = corr_poly[2 * i], py = corr_poly[2 * i + 1];
+                if (px >= xmin - 15.0 && px <= xmax + 15.0 && py >= ymin - 15.0 && py <= ymax + 15.0) {
+                    if (first < 0) first = i;
+                    last = i;
+                }
+            }
+            if (first >= 0 && last > first) {
+                c_lo = std::max(0, first - 2);
+                c_hi = std::min(K_corr, last + 3);
+            }
+        }
+        const double* c_ptr = corr_poly + 2 * c_lo;
+        const int c_len = c_hi - c_lo;
+        for (int k = 0; k < T_ev; ++k) {
+            for (int ci = 0; ci < 4; ++ci) {
+                double prx, pry, tx, ty, nx, ny, slat;
+                project_point_polyline(
+                    ego_boxes[k].corners[ci][0], ego_boxes[k].corners[ci][1],
+                    c_ptr, c_len, prx, pry, tx, ty, nx, ny, slat
+                );
+                double m = std::min(corr_hw_l - slat, corr_hw_r + slat);
+                if (m < min_lane_clr) min_lane_clr = m;
+            }
+        }
+    }
+
+    // 3) Exact static obstacle OBB SAT clearance
+    double stat_min_clr = std::numeric_limits<double>::infinity();
+    int stat_worst_idx = -1;
+    double stat_worst_t = 0.0;
+    for (int oi = 0; oi < N_stat; ++oi) {
+        OBB2D sb;
+        sb.init(
+            stat_boxes[5 * oi + 0], stat_boxes[5 * oi + 1],
+            stat_boxes[5 * oi + 2], stat_boxes[5 * oi + 3], stat_boxes[5 * oi + 4]
+        );
+        for (int k = 0; k < T_ev; ++k) {
+            double cdist = std::hypot(sb.cx - ego_boxes[k].cx, sb.cy - ego_boxes[k].cy);
+            double lb = cdist - ego_boxes[k].br - sb.br;
+            if (lb > stat_min_clr && lb > min_obs_clr + 0.25) continue;
+            double d = obb_signed_distance_cpp(ego_boxes[k], sb);
+            if (d < stat_min_clr) {
+                stat_min_clr = d;
+                stat_worst_idx = oi;
+                stat_worst_t = ev_t[k];
+            }
+        }
+    }
+    out_global[0] = min_lane_clr;
+    out_global[1] = stat_min_clr;
+    out_global[2] = static_cast<double>(stat_worst_idx);
+    out_global[3] = stat_worst_t;
+
+    // 4) Per-scenario dynamic obstacle verification (exact OBB SAT + 2D TTC + §9.3)
+    const double aabb_xmin = xmin - 22.0, aabb_xmax = xmax + 22.0;
+    const double aabb_ymin = ymin - 22.0, aabb_ymax = ymax + 22.0;
+
+    for (int s = 0; s < N_scen; ++s) {
+        double sc_min_clr = stat_min_clr;
+        int sc_worst_act = -1;
+        double sc_worst_t = stat_worst_t;
+        double sc_min_ttc = -1.0;
+        double sc_min_dyn = std::numeric_limits<double>::infinity();
+
+        int a_start = scen_actor_offsets[s];
+        int a_end = scen_actor_offsets[s + 1];
+
+        // Collect AABB-active actors in this scenario
+        std::vector<int> active_a;
+        for (int a = a_start; a < a_end; ++a) {
+            int p0 = actor_pt_offsets[a], p1 = actor_pt_offsets[a + 1];
+            bool near = false;
+            for (int p = p0; p < p1; ++p) {
+                double ax = actor_pos[2 * p], ay = actor_pos[2 * p + 1];
+                if (ax >= aabb_xmin && ax <= aabb_xmax && ay >= aabb_ymin && ay <= aabb_ymax) {
+                    near = true;
+                    break;
+                }
+            }
+            if (near) active_a.push_back(a);
+        }
+
+        for (int a : active_a) {
+            const int p0 = actor_pt_offsets[a];
+            const int p1 = actor_pt_offsets[a + 1];
+            const int n_pts = p1 - p0;
+            if (n_pts <= 0) continue;
+            const double t_first = actor_ts[p0];
+            const double t_last = actor_ts[p1 - 1];
+            const double exo_len = actor_dims[2 * a + 0];
+            const double exo_wid = actor_dims[2 * a + 1];
+
+            int ptr = p0;
+            for (int k = 0; k < T_ev; ++k) {
+                double tk = ev_t[k];
+                if (tk < t_first - 1e-6 || tk > t_last + 1e-6) continue;
+                while (ptr + 1 < p1 - 1 && actor_ts[ptr + 1] <= tk) ++ptr;
+                double ox, oy, ovx, ovy, ohdg, osig;
+                if (n_pts == 1 || tk >= t_last) {
+                    int idx = p1 - 1;
+                    ox = actor_pos[2 * idx]; oy = actor_pos[2 * idx + 1];
+                    ovx = actor_vel[2 * idx]; ovy = actor_vel[2 * idx + 1];
+                    ohdg = wrap_angle_cpp(actor_hdg[idx]);
+                    osig = actor_sig[idx];
+                } else if (tk <= t_first) {
+                    ox = actor_pos[2 * p0]; oy = actor_pos[2 * p0 + 1];
+                    ovx = actor_vel[2 * p0]; ovy = actor_vel[2 * p0 + 1];
+                    ohdg = wrap_angle_cpp(actor_hdg[p0]);
+                    osig = actor_sig[p0];
+                } else {
+                    double dt_a = std::max(actor_ts[ptr + 1] - actor_ts[ptr], 1e-9);
+                    double al = std::max(0.0, std::min(1.0, (tk - actor_ts[ptr]) / dt_a));
+                    double om = 1.0 - al;
+                    ox = om * actor_pos[2 * ptr] + al * actor_pos[2 * (ptr + 1)];
+                    oy = om * actor_pos[2 * ptr + 1] + al * actor_pos[2 * (ptr + 1) + 1];
+                    ovx = om * actor_vel[2 * ptr] + al * actor_vel[2 * (ptr + 1)];
+                    ovy = om * actor_vel[2 * ptr + 1] + al * actor_vel[2 * (ptr + 1) + 1];
+                    ohdg = wrap_angle_cpp(om * actor_hdg[ptr] + al * actor_hdg[ptr + 1]);
+                    osig = om * actor_sig[ptr] + al * actor_sig[ptr + 1];
+                }
+
+                double inflate = 2.0 * unc_inf * osig;
+                double cdist = std::hypot(ox - ego_boxes[k].cx, oy - ego_boxes[k].cy);
+                double comb_br = ego_boxes[k].br + 0.5 * std::hypot(exo_len + inflate, exo_wid + inflate);
+                double broad_lb = cdist - comb_br;
+                if (cdist > comb_br + 18.0) {
+                    if (broad_lb < sc_min_clr) {
+                        sc_min_clr = broad_lb;
+                        sc_worst_act = a - a_start;
+                        sc_worst_t = tk;
+                    }
+                    continue;
+                }
+                if (broad_lb <= sc_min_clr || broad_lb <= min_obs_clr + 0.25) {
+                    OBB2D eb;
+                    eb.init(ox, oy, ohdg, exo_len + inflate, exo_wid + inflate);
+                    double clr = obb_signed_distance_cpp(ego_boxes[k], eb);
+                    if (clr < sc_min_clr) {
+                        sc_min_clr = clr;
+                        sc_worst_act = a - a_start;
+                        sc_worst_t = tk;
+                    }
+                }
+
+                double evx = ev_v[k] * ego_boxes[k].cos_h;
+                double evy = ev_v[k] * ego_boxes[k].sin_h;
+                double comb_r = 0.5 * (veh_wid + exo_wid) + unc_inf * osig;
+                double ttc = compute_ttc_2d_cpp(
+                    ego_boxes[k].cx, ego_boxes[k].cy, evx, evy,
+                    ox, oy, ovx, ovy, comb_r, max_ttc
+                );
+                if (ttc >= 0.0 && (sc_min_ttc < 0.0 || ttc < sc_min_ttc)) {
+                    sc_min_ttc = ttc;
+                }
+
+                double relx = ox - ego_boxes[k].cx, rely = oy - ego_boxes[k].cy;
+                double lon = relx * ego_boxes[k].cos_h + rely * ego_boxes[k].sin_h;
+                double lat = std::abs(-relx * ego_boxes[k].sin_h + rely * ego_boxes[k].cos_h);
+                if (lon > 0.0 && lat <= lead_lat_thr) {
+                    double b_gap = lon - 0.5 * (veh_len + exo_len);
+                    double v_e = std::max(0.0, ev_v[k]);
+                    double v_l = std::max(0.0, ovx * ego_boxes[k].cos_h + ovy * ego_boxes[k].sin_h);
+                    double bdiff = v_e * tau_r + (v_e * v_e) / (2.0 * b_e) - (v_l * v_l) / (2.0 * b_l);
+                    double d_safe = d0 + std::max(0.0, bdiff) + d_unc_sc * std::max(0.0, osig);
+                    double margin = b_gap - d_safe;
+                    if (margin < sc_min_dyn) sc_min_dyn = margin;
+                }
+            }
+        }
+
+        out_scen_metrics[4 * s + 0] = sc_min_clr;
+        out_scen_metrics[4 * s + 1] = sc_worst_t;
+        out_scen_metrics[4 * s + 2] = sc_min_ttc;
+        out_scen_metrics[4 * s + 3] = sc_min_dyn;
+        out_scen_worst_actor[s] = sc_worst_act;
+    }
 }
 
 }  // extern "C"

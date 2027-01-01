@@ -79,10 +79,47 @@ class RecedingHorizonExecutor:
             return False, f"branch_or_tracking_speed_mismatch:{spd_err:.2f}mps"
         return True, None
 
+    def slice_remaining_trajectory(
+        self,
+        shared_prefix: EgoTrajectory | None,
+        t_now: float,
+        *,
+        min_remaining_s: float = 0.25,
+    ) -> EgoTrajectory | None:
+        """Return time-shifted remaining suffix of a previously verified shared prefix starting at ``t_now``."""
+        if shared_prefix is None or shared_prefix.timestamps.shape[0] < 2:
+            return None
+        ts = shared_prefix.timestamps
+        t_end = float(ts[-1])
+        if t_now < float(ts[0]) - 1e-3 or (t_end - t_now) < min_remaining_s:
+            return None
+        # Sample remaining horizon cleanly at >= 4 knots from t_now to t_end.
+        n_rem = max(4, int(math.ceil((t_end - t_now) / 0.15)) + 1)
+        new_ts = np.linspace(t_now, t_end, n_rem, dtype=np.float64)
+        st = shared_prefix.states
+        new_st = np.zeros((n_rem, 6), dtype=np.float64)
+        for col in (0, 1, 2, 4, 5):
+            new_st[:, col] = np.interp(new_ts, ts, st[:, col])
+        hdg_unwrapped = np.unwrap(st[:, 3])
+        new_hdg = np.interp(new_ts, ts, hdg_unwrapped)
+        new_st[:, 3] = (new_hdg + math.pi) % (2.0 * math.pi) - math.pi
+        dt = np.maximum(np.diff(new_ts), 1e-6)
+        jerk_lon = np.diff(new_st[:, 4]) / dt
+        sr_fd = np.diff(new_st[:, 5]) / dt
+        controls = np.stack([jerk_lon, sr_fd], axis=-1)
+        return EgoTrajectory(
+            timestamps=new_ts,
+            states=new_st,
+            controls=controls,
+            coordinate_frame=shared_prefix.coordinate_frame,
+        )
+
     def extract_control(
         self,
         observation: ObservationFrame,
         shared_prefix: EgoTrajectory,
+        *,
+        source: str = "shared_prefix",
     ) -> ControlCommand:
         """Sample feedforward ``(a, delta)`` at ``t0 + lookahead_dt_s`` with bounded tracking correction."""
         cfg = self.config
@@ -131,5 +168,5 @@ class RecedingHorizonExecutor:
             acceleration_mps2=accel,
             steering_angle_rad=steer,
             target_timestamp_s=t_query,
-            source="shared_prefix",
+            source=source,
         )

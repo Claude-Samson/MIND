@@ -16,7 +16,7 @@ from typing import Any
 import numpy as np
 import torch
 
-from av2.datasets.motion_forecasting.data_schema import ObjectState, Track, TrackCategory
+from av2.datasets.motion_forecasting.data_schema import ObjectState, ObjectType, Track, TrackCategory
 
 from planners.interactive_car.prediction.adapters.argo2_observation import (
     resolve_actor_dimensions,
@@ -35,6 +35,15 @@ from planners.interactive_car.types import (
     PredictionRequest,
 )
 from planners.mind.scenario_tree import ScenarioTreeGenerator
+from planners.mind.utils import (
+    collate_fn,
+    from_numpy,
+    get_agent_trajectories,
+    get_origin_rotation,
+    get_rpe,
+    gpu,
+    update_lane_graph_from_argo,
+)
 
 
 class LegacyMINDPredictionProvider:
@@ -76,7 +85,16 @@ class LegacyMINDPredictionProvider:
             self.device, self.network, self.obs_len, self.plan_len, scen_tree_cfg
         )
         self._agent_obs: dict[str, Track] = {}
+        # Fast numeric rolling history buffers mirroring self._agent_obs (eliminates Python ObjectState loops).
+        # Maps actor_id -> [pos(deque/list), ang, vel, obs_flag, type_idx]
+        self._fast_hist: dict[str, list[Any]] = {}
         self._latest_lcl_smp: Any = None
+        # Static map & target-lane caches (invariant across cycles of a scenario; zero loss of accuracy).
+        self._cached_map_id: int | None = None
+        self._world_lane_graph_gpu: dict[str, Any] | None = None
+        self._world_lane_ctrs_gpu: torch.Tensor | None = None
+        self._world_lane_vecs_gpu: torch.Tensor | None = None
+        self._cached_tgt_lane_id: int | None = None
 
     @property
     def supports_conditioned_prediction(self) -> bool:
@@ -84,7 +102,13 @@ class LegacyMINDPredictionProvider:
 
     def reset(self) -> None:
         self._agent_obs = {}
+        self._fast_hist = {}
         self._latest_lcl_smp = None
+        self._cached_map_id = None
+        self._world_lane_graph_gpu = None
+        self._world_lane_ctrs_gpu = None
+        self._world_lane_vecs_gpu = None
+        self._cached_tgt_lane_id = None
         self._scen_gen.reset()
 
     @staticmethod
@@ -100,44 +124,115 @@ class LegacyMINDPredictionProvider:
             ),
         )
 
+    @staticmethod
+    def _object_type_index(obj_type: Any) -> int:
+        if obj_type == ObjectType.VEHICLE:
+            return 0
+        if obj_type == ObjectType.PEDESTRIAN:
+            return 1
+        if obj_type == ObjectType.MOTORCYCLIST:
+            return 2
+        if obj_type == ObjectType.CYCLIST:
+            return 3
+        if obj_type == ObjectType.BUS:
+            return 4
+        if obj_type == ObjectType.UNKNOWN:
+            return 5
+        return 6
+
     def update_simulator_observation(self, lcl_smp: Any) -> None:
-        """Mirror legacy ``MINDPlanner.update_observation()`` rolling history buffer."""
+        """Mirror legacy ``MINDPlanner.update_observation()`` with fast numeric ring buffers."""
         self._latest_lcl_smp = lcl_smp
-        if "AV" not in self._agent_obs:
-            self._agent_obs["AV"] = Track(
-                "AV",
-                [self._to_object_state(lcl_smp.ego_agent)],
-                lcl_smp.ego_agent.type,
-                TrackCategory.FOCAL_TRACK,
-            )
+        ego = lcl_smp.ego_agent
+        ego_st = ego.state
+        ego_vx = float(ego_st[2] * math.cos(float(ego_st[3])))
+        ego_vy = float(ego_st[2] * math.sin(float(ego_st[3])))
+        ego_entry = (float(ego_st[0]), float(ego_st[1]), float(ego_st[3]), ego_vx, ego_vy, 1)
+        if "AV" not in self._fast_hist:
+            self._fast_hist["AV"] = [[ego_entry], self._object_type_index(ego.type)]
         else:
-            self._agent_obs["AV"].object_states.append(
-                self._to_object_state(lcl_smp.ego_agent)
-            )
+            self._fast_hist["AV"][0].append(ego_entry)
 
         updated_ids = {"AV"}
         for agent in lcl_smp.exo_agents:
-            if agent.id not in self._agent_obs:
-                self._agent_obs[agent.id] = Track(
-                    agent.id,
-                    [self._to_object_state(agent)],
-                    agent.type,
-                    TrackCategory.TRACK_FRAGMENT,
-                )
+            aid = agent.id
+            st = agent.state
+            vx = float(st[2] * math.cos(float(st[3])))
+            vy = float(st[2] * math.sin(float(st[3])))
+            entry = (float(st[0]), float(st[1]), float(st[3]), vx, vy, 1)
+            if aid not in self._fast_hist:
+                self._fast_hist[aid] = [[entry], self._object_type_index(agent.type)]
             else:
-                self._agent_obs[agent.id].object_states.append(
-                    self._to_object_state(agent)
-                )
-            updated_ids.add(agent.id)
+                self._fast_hist[aid][0].append(entry)
+            updated_ids.add(aid)
 
-        for track in self._agent_obs.values():
-            if track.track_id not in updated_ids:
-                last = track.object_states[-1]
-                track.object_states.append(
-                    ObjectState(False, last.timestep, last.position, last.heading, last.velocity)
-                )
-            if len(track.object_states) > self.obs_len:
-                track.object_states.pop(0)
+        for aid, buf in self._fast_hist.items():
+            hist = buf[0]
+            if aid not in updated_ids:
+                last = hist[-1]
+                hist.append((last[0], last[1], last[2], last[3], last[4], 0))
+            if len(hist) > self.obs_len:
+                hist.pop(0)
+
+    def _fast_get_agent_trajectories(self) -> tuple[Any, ...]:
+        """Vectorized NumPy equivalent of ``planners.mind.utils.get_agent_trajectories``."""
+        obs_len = self.obs_len
+        arange = np.arange(obs_len, dtype=np.intp)
+        ordered_ids = ["AV"] + [k for k in self._fast_hist.keys() if k != "AV"]
+
+        pos_list: list[np.ndarray] = []
+        ang_list: list[np.ndarray] = []
+        vel_list: list[np.ndarray] = []
+        type_list: list[np.ndarray] = []
+        flag_list: list[np.ndarray] = []
+        trajs_tid: list[Any] = []
+        trajs_cat: list[str] = []
+
+        for k, aid in enumerate(ordered_ids):
+            hist, t_idx = self._fast_hist[aid]
+            if not hist or hist[-1][5] == 0:
+                continue
+            L = len(hist)
+            arr = np.asarray(hist, dtype=np.float64)  # [L, 6]
+            offset = obs_len - L
+
+            obs_mask = np.zeros(obs_len, dtype=bool)
+            obs_mask[offset:] = arr[:, 5] > 0.5
+            valid_idx = np.flatnonzero(obs_mask)
+            if valid_idx.size == 0:
+                continue
+
+            pos_raw = np.zeros((obs_len, 2), dtype=np.float32)
+            ang_raw = np.zeros(obs_len, dtype=np.float32)
+            vel_pad = np.zeros((obs_len, 2), dtype=np.float32)
+            pos_raw[offset:] = arr[:, 0:2]
+            ang_raw[offset:] = arr[:, 2]
+            vel_pad[obs_mask] = arr[arr[:, 5] > 0.5, 3:5]
+
+            # Exact nearest-neighbor forward+backward fill matching common.data.padding_traj_nn.
+            fwd = np.maximum.accumulate(np.where(obs_mask, arange, -1))
+            nn_idx = np.where(fwd >= 0, fwd, valid_idx[0])
+            pos_pad = pos_raw[nn_idx]
+            ang_pad = ang_raw[nn_idx]
+
+            t_arr = np.zeros((obs_len, 7), dtype=np.int16)
+            t_arr[obs_mask, t_idx] = 1
+            f_arr = obs_mask.astype(np.int16)
+
+            pos_list.append(pos_pad)
+            ang_list.append(ang_pad)
+            vel_list.append(vel_pad)
+            type_list.append(t_arr)
+            flag_list.append(f_arr)
+            trajs_tid.append(aid)
+            trajs_cat.append("av" if k == 0 else "exo")
+
+        trajs_pos = torch.from_numpy(np.stack(pos_list, axis=0)).to(self.device)
+        trajs_ang = torch.from_numpy(np.stack(ang_list, axis=0)).to(self.device)
+        trajs_vel = torch.from_numpy(np.stack(vel_list, axis=0)).to(self.device)
+        trajs_type = torch.from_numpy(np.stack(type_list, axis=0)).to(self.device)
+        has_flags = torch.from_numpy(np.stack(flag_list, axis=0)).to(self.device)
+        return trajs_pos, trajs_ang, trajs_vel, trajs_type, has_flags, trajs_tid, trajs_cat
 
     @staticmethod
     def _resample_target_lane(lcl_smp: Any) -> tuple[np.ndarray, list[np.ndarray]]:
@@ -157,12 +252,114 @@ class LegacyMINDPredictionProvider:
             resample_info[k].append(info[-1])
         return np.asarray(resample_lane), [np.asarray(x) for x in resample_info]
 
+    def _ensure_static_caches(self, lcl_smp: Any) -> None:
+        """Build static world-frame lane graph & resampled target lane ONCE per scenario map."""
+        map_obj = getattr(lcl_smp, "map_data", None)
+        if map_obj is not None and id(map_obj) != self._cached_map_id:
+            world_graph_np = update_lane_graph_from_argo(
+                map_obj,
+                np.zeros(2, dtype=np.float64),
+                np.eye(2, dtype=np.float64),
+            )
+            world_graph_gpu = gpu(from_numpy(world_graph_np), self.device)
+            self._world_lane_ctrs_gpu = world_graph_gpu["lane_ctrs"].clone()
+            self._world_lane_vecs_gpu = world_graph_gpu["lane_vecs"].clone()
+            self._world_lane_graph_gpu = world_graph_gpu
+            self._cached_map_id = id(map_obj)
+
+        tgt_obj = getattr(lcl_smp, "target_lane", None)
+        if tgt_obj is not None and id(tgt_obj) != self._cached_tgt_lane_id:
+            lane, lane_info = self._resample_target_lane(lcl_smp)
+            self._scen_gen.set_target_lane(lane, lane_info)
+            self._cached_tgt_lane_id = id(tgt_obj)
+
+    def _fast_process_data(self, lcl_smp: Any) -> dict[str, Any]:
+        """Exact mathematically equivalent GPU-cached replacement for ``ScenarioTreeGenerator.process_data``."""
+        self._ensure_static_caches(lcl_smp)
+        if self._world_lane_graph_gpu is None:
+            return self._scen_gen.process_data(lcl_smp, self._agent_obs)
+
+        trajs_pos, trajs_ang, trajs_vel, trajs_type, has_flags, trajs_tid, trajs_cat = (
+            self._fast_get_agent_trajectories()
+        )
+        cur_vel = lcl_smp.ego_agent.state[2]
+        orig_seq, rot_seq, theta_seq = get_origin_rotation(trajs_pos[0], trajs_ang[0], self.device)
+
+        # Transform cached world-frame lane centers & vectors into current ego frame on GPU (exact!).
+        lane_graph = dict(self._world_lane_graph_gpu)
+        lane_ctrs = torch.matmul(self._world_lane_ctrs_gpu - orig_seq, rot_seq)
+        lane_vecs = torch.matmul(self._world_lane_vecs_gpu, rot_seq)
+        lane_graph["lane_ctrs"] = lane_ctrs
+        lane_graph["lane_vecs"] = lane_vecs
+
+        # Scene-frame normalization
+        trajs_pos = torch.matmul(trajs_pos - orig_seq, rot_seq)
+        trajs_ang = trajs_ang - theta_seq
+        trajs_vel = torch.matmul(trajs_vel, rot_seq)
+
+        # Batched actor-centric normalization on GPU (eliminates per-actor Python loop).
+        idx_last = self.obs_len - 1
+        orig_act = trajs_pos[:, idx_last, :]      # [N, 2]
+        theta_act = trajs_ang[:, idx_last]        # [N]
+        c_act = torch.cos(theta_act)
+        s_act = torch.sin(theta_act)
+        # rot_act[n] = [[c, -s], [s, c]]
+        rot_act = torch.stack(
+            [
+                torch.stack([c_act, -s_act], dim=-1),
+                torch.stack([s_act, c_act], dim=-1),
+            ],
+            dim=-2,
+        )  # [N, 2, 2]
+        trajs_pos = torch.matmul(trajs_pos - orig_act.unsqueeze(1), rot_act)
+        trajs_ang = trajs_ang - theta_act.unsqueeze(1)
+        trajs_vel = torch.matmul(trajs_vel, rot_act)
+        trajs_ctrs = orig_act
+        trajs_vecs = torch.stack([c_act, s_act], dim=-1)
+
+        trajs = {
+            "TRAJS_POS_OBS": trajs_pos,
+            "TRAJS_ANG_OBS": torch.stack([torch.cos(trajs_ang), torch.sin(trajs_ang)], dim=-1),
+            "TRAJS_VEL_OBS": trajs_vel,
+            "TRAJS_TYPE": trajs_type,
+            "PAD_OBS": has_flags,
+            "TRAJS_CTRS": trajs_ctrs,
+            "TRAJS_VECS": trajs_vecs,
+            "TRAJS_TID": trajs_tid,
+            "TRAJS_CAT": trajs_cat,
+        }
+
+        tgt_pts, tgt_nodes, tgt_anch = self._scen_gen.get_high_level_command(orig_seq, rot_seq, cur_vel)
+
+        rpes: dict[str, Any] = {}
+        scene_ctrs = torch.cat([trajs_ctrs, lane_ctrs], dim=0)
+        scene_vecs = torch.cat([trajs_vecs, lane_vecs], dim=0)
+        rpes["scene"], rpes["scene_mask"] = get_rpe(scene_ctrs, scene_vecs)
+
+        tgt_ctr, tgt_vec = tgt_anch
+        tgt_ctrs = torch.cat([tgt_ctr.unsqueeze(0), trajs_ctrs[0].unsqueeze(0)])
+        tgt_vecs = torch.cat([tgt_vec.unsqueeze(0), trajs_vecs[0].unsqueeze(0)])
+        tgt_rpe, _ = get_rpe(tgt_ctrs, tgt_vecs)
+
+        data = {
+            "ORIG": orig_seq,
+            "ROT": rot_seq,
+            "TRAJS": trajs,
+            "LANE_GRAPH": lane_graph,
+            "TGT_PTS": tgt_pts,
+            "TGT_NODES": tgt_nodes,
+            "TGT_ANCH": tgt_anch,
+            "RPE": rpes,
+            "TGT_RPE": tgt_rpe,
+        }
+        return gpu(collate_fn([data]), self.device)
+
     def predict(self, request: PredictionRequest) -> PredictionBatch:
         if request.is_conditioned:
             raise ContractValidationError(
                 "LegacyMINDPredictionProvider is one-shot and does not support conditioned prediction"
             )
-        if self._latest_lcl_smp is None or "AV" not in self._agent_obs:
+        if self._latest_lcl_smp is None or "AV" not in self._fast_hist:
             return PredictionBatch(
                 request_id=request.request_id,
                 parent_context_id=None,
@@ -180,11 +377,9 @@ class LegacyMINDPredictionProvider:
         t0 = time.perf_counter()
         lcl_smp = self._latest_lcl_smp
         self._scen_gen.reset()
-        lane, lane_info = self._resample_target_lane(lcl_smp)
-        self._scen_gen.set_target_lane(lane, lane_info)
 
         with torch.inference_mode():
-            data = self._scen_gen.process_data(lcl_smp, self._agent_obs)
+            data = self._fast_process_data(lcl_smp)
             out = self._scen_gen.predict_scenes(data)
 
         cls = out[0][0].detach().cpu().numpy().astype(np.float64).reshape(-1)

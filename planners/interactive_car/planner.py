@@ -195,12 +195,15 @@ class InteractiveCarPlanner:
         self._last_observation: ObservationFrame | None = None
         self._last_tree_report: TreeMINCOPlanReport | None = None
         self._last_shared_prefix: EgoTrajectory | None = None
+        self._prefix_reuse_streak: int = 0
+        self._max_prefix_reuse_streak: int = 3
         self._cycle_count: int = 0
 
     def reset(self) -> None:
         self._last_observation = None
         self._last_tree_report = None
         self._last_shared_prefix = None
+        self._prefix_reuse_streak = 0
         self._cycle_count = 0
 
     def update_observation(self, observation: ObservationFrame) -> None:
@@ -284,12 +287,16 @@ class InteractiveCarPlanner:
                 aime_rep=aime_rep,
                 tree_rep=tree_rep,
                 consistency_warn=consistency_warn,
+                consistent=consistent,
+                static_obstacles=static_obstacles,
+                corridor=eff_corridor,
             )
 
         # 5. Extract short-horizon control from the verified shared prefix (§8.7).
         ctrl = self.executor.extract_control(observation, tree_rep.shared_prefix_trajectory)
         self._last_tree_report = tree_rep
         self._last_shared_prefix = tree_rep.shared_prefix_trajectory
+        self._prefix_reuse_streak = 0
 
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         result = PlannerResult(
@@ -333,9 +340,61 @@ class InteractiveCarPlanner:
         aime_rep: ExplorationReport | None,
         tree_rep: TreeMINCOPlanReport | None,
         consistency_warn: str | None,
+        consistent: bool = False,
+        static_obstacles: Sequence[StaticObstacle] = (),
+        corridor: DrivableCorridor | None = None,
     ) -> CycleOutput:
-        # Invalidate cached prefix on failure so next cycle never reuses stale plan silently.
+        # Tier-1 fallback: if a previously verified shared prefix still has valid remaining
+        # horizon AND passes independent SafetyVerifier against the CURRENT cycle's ScenarioTree,
+        # track it smoothly instead of inducing an abrupt braking shock (still logged as fallback).
+        if (
+            consistent
+            and self._last_shared_prefix is not None
+            and self._prefix_reuse_streak < self._max_prefix_reuse_streak
+            and aime_rep is not None
+            and aime_rep.status == PlannerStatus.SUCCESS
+            and aime_rep.tree is not None
+        ):
+            rem_traj = self.executor.slice_remaining_trajectory(
+                self._last_shared_prefix, observation.timestamp, min_remaining_s=0.25
+            )
+            if rem_traj is not None:
+                recheck = self.tree_planner.verifier.verify(
+                    rem_traj,
+                    scenario_tree=aime_rep.tree,
+                    ego_id=observation.ego.actor_id,
+                    static_obstacles=static_obstacles,
+                    corridor=corridor,
+                )
+                if recheck.accepted:
+                    self._prefix_reuse_streak += 1
+                    ctrl = self.executor.extract_control(
+                        observation, rem_traj, source="verified_prefix_reuse"
+                    )
+                    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                    tier1_reason = f"tier1_verified_prefix_reuse:{reason}"
+                    result = PlannerResult(
+                        status=status,
+                        selected_trajectory=None,
+                        scenario_tree=aime_rep.tree,
+                        optimization_report=tree_rep.optimization_result if tree_rep is not None else None,
+                        safety_report=tree_rep.scenario_safety_reports if tree_rep is not None else None,
+                        planning_latency_ms=elapsed_ms,
+                        fallback_reason=tier1_reason,
+                    )
+                    return CycleOutput(
+                        result=result,
+                        control=ctrl,
+                        used_fallback=True,
+                        aime_report=aime_rep,
+                        tree_report=tree_rep,
+                        fallback_command=None,
+                        consistency_warning=consistency_warn,
+                    )
+
+        # Tier-2 fallback: invalidate cached prefix and execute explicit braking/lane-keeping fallback.
         self._last_shared_prefix = None
+        self._prefix_reuse_streak = 0
         fb = self.fallback_ctrl.compute(observation, reason=reason)
         ctrl = ControlCommand(
             acceleration_mps2=fb.acceleration_mps2,

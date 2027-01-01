@@ -153,6 +153,55 @@ class TestSafetyVerifierAndRiskMetrics(unittest.TestCase):
         self.assertLess(rep_bad.min_obstacle_clearance_m, 0.0)
         self.assertIsNotNone(rep_bad.min_ttc_s)
 
+    def test_cpp_verifier_matches_python_reference_exact(self):
+        from planners.interactive_car.safety import verifier_cpp
+
+        if not verifier_cpp.cpp_verifier_available():
+            self.skipTest("C++ safety_verify_core not compiled")
+
+        dt = 0.2
+        n = 12
+        ts = np.arange(n, dtype=np.float64) * dt
+        x0 = np.array([0.0, 0.2, 6.0, 0.05, 0.5, 0.04])
+        ego_states = self.model.rollout(x0, np.zeros((n - 1, 2)), dt=dt)
+        ego_traj = EgoTrajectory(timestamps=ts, states=ego_states)
+        corridor = DrivableCorridor(
+            np.array([[-5.0, 0.0], [20.0, 0.5], [50.0, 0.0]], dtype=np.float64),
+            half_width_left_m=2.5,
+            half_width_right_m=2.5,
+        )
+        stat = [StaticObstacle("s1", OrientedBox2D(8.0, 3.2, 0.1, 2.0, 1.4))]
+        exo_pos = np.stack([18.0 + 3.0 * ts, np.full(n, 0.4)], axis=-1)
+        exo_vel = np.tile(np.array([3.0, 0.0]), (n, 1))
+        hyp = JointInteractionHypothesis(
+            mode_id="m0",
+            conditional_probability=1.0,
+            actor_trajectories={
+                "AV": ActorPredictedTrajectory("AV", ts, ego_states[:, :2]),
+                "exo_1": ActorPredictedTrajectory(
+                    "exo_1", ts, exo_pos, velocities=exo_vel,
+                    shape_length=4.5, shape_width=2.0,
+                ),
+            },
+        )
+        rep_cpp = self.verifier.verify(ego_traj, hypotheses=[hyp], static_obstacles=stat, corridor=corridor)
+        # Temporarily force Python fallback and verify exact numerical match.
+        orig_fn = verifier_cpp.run_cpp_safety_verify
+        try:
+            verifier_cpp.run_cpp_safety_verify = lambda *a, **kw: None
+            rep_py = self.verifier.verify(ego_traj, hypotheses=[hyp], static_obstacles=stat, corridor=corridor)
+        finally:
+            verifier_cpp.run_cpp_safety_verify = orig_fn
+
+        self.assertEqual(rep_cpp.accepted, rep_py.accepted)
+        self.assertEqual(rep_cpp.num_eval_samples, rep_py.num_eval_samples)
+        self.assertAlmostEqual(rep_cpp.min_lane_clearance_m, rep_py.min_lane_clearance_m, places=10)
+        self.assertAlmostEqual(rep_cpp.min_obstacle_clearance_m, rep_py.min_obstacle_clearance_m, places=10)
+        self.assertAlmostEqual(rep_cpp.min_dynamic_safety_margin_m, rep_py.min_dynamic_safety_margin_m, places=10)
+        if rep_py.min_ttc_s is not None:
+            self.assertIsNotNone(rep_cpp.min_ttc_s)
+            self.assertAlmostEqual(rep_cpp.min_ttc_s, rep_py.min_ttc_s, places=10)
+
 
 if __name__ == "__main__":
     unittest.main()

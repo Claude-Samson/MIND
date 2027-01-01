@@ -440,7 +440,102 @@ class SafetyVerifier:
         if not kin.is_feasible:
             failure_reasons.extend(kin.reasons)
 
-        # 2. Adaptive dense resampling for inter-node collision & boundary checking.
+        # Scenario probability coverage audit & scenario extraction (shared by C++ & Python paths).
+        scenarios: list[tuple[str, float, dict[str, ActorPredictedTrajectory]]] = []
+        if scenario_tree is not None:
+            audit = scenario_tree.audit_probability_conservation()
+            if not audit.is_conserved:
+                failure_reasons.append("scenario_tree_probability_not_conserved")
+            scenarios.extend(_extract_scenarios_from_tree(scenario_tree))
+        for hyp in hypotheses:
+            scenarios.append((hyp.mode_id, float(hyp.conditional_probability), hyp.actor_trajectories))
+
+        # Fast exact C++17 verification path when libtree_minco_core.so is available.
+        from planners.interactive_car.safety.verifier_cpp import run_cpp_safety_verify
+
+        cpp_res = run_cpp_safety_verify(
+            trajectory.timestamps,
+            trajectory.states,
+            self.params,
+            cfg,
+            static_obstacles,
+            corridor,
+            scenarios,
+            ego_id,
+        )
+        if cpp_res is not None:
+            (
+                min_lane_clearance,
+                global_min_obs_clearance,
+                global_worst_actor,
+                global_worst_time,
+                num_eval_samples,
+                max_eval_dt,
+                scen_metrics_list,
+            ) = cpp_res
+            if corridor is not None and min_lane_clearance < cfg.min_lane_clearance_m:
+                failure_reasons.append(
+                    f"lane_boundary_violation:{min_lane_clearance:.3f}<{cfg.min_lane_clearance_m:.3f}"
+                )
+            if static_obstacles and global_min_obs_clearance < cfg.min_obstacle_clearance_m:
+                failure_reasons.append(
+                    f"static_collision_or_clearance:{global_worst_actor}:{global_min_obs_clearance:.3f}m"
+                )
+            scenario_results: dict[str, ScenarioSafetyResult] = {}
+            global_min_ttc: float | None = None
+            global_min_dyn_margin = float("inf")
+            for (scen_id, joint_prob, _), (s_clr, s_wa, s_wt, s_ttc, s_dyn) in zip(
+                scenarios, scen_metrics_list
+            ):
+                scen_failures: list[str] = []
+                if s_clr < cfg.min_obstacle_clearance_m:
+                    wt_str = f"{s_wt:.2f}" if s_wt is not None else "0.00"
+                    scen_failures.append(f"dynamic_clearance:{s_wa}:{s_clr:.3f}m@{wt_str}s")
+                if s_ttc is not None and s_ttc < cfg.min_ttc_s:
+                    scen_failures.append(f"low_ttc:{s_ttc:.2f}s<{cfg.min_ttc_s:.2f}s")
+                if cfg.require_dynamic_safety_margin and s_dyn < cfg.min_dynamic_safety_margin_m:
+                    scen_failures.append(f"dynamic_safety_distance_violation:{s_dyn:.3f}m")
+                scenario_results[scen_id] = ScenarioSafetyResult(
+                    scenario_id=scen_id,
+                    joint_probability=joint_prob,
+                    accepted=(len(scen_failures) == 0),
+                    min_obstacle_clearance_m=float(s_clr),
+                    min_ttc_s=s_ttc,
+                    min_dynamic_safety_margin_m=float(s_dyn),
+                    worst_actor_id=s_wa,
+                    worst_time_s=s_wt,
+                    failure_reasons=tuple(scen_failures),
+                )
+                if s_clr < global_min_obs_clearance:
+                    global_min_obs_clearance = s_clr
+                    global_worst_actor = s_wa
+                    global_worst_time = s_wt
+                if s_ttc is not None and (global_min_ttc is None or s_ttc < global_min_ttc):
+                    global_min_ttc = s_ttc
+                if s_dyn < global_min_dyn_margin:
+                    global_min_dyn_margin = s_dyn
+                failure_reasons.extend(f"[{scen_id}] {r}" for r in scen_failures)
+            return SafetyReport(
+                accepted=(len(failure_reasons) == 0),
+                scenario_results=scenario_results,
+                min_obstacle_clearance_m=float(global_min_obs_clearance),
+                min_lane_clearance_m=float(min_lane_clearance),
+                min_ttc_s=global_min_ttc,
+                min_dynamic_safety_margin_m=float(global_min_dyn_margin),
+                max_speed_violation=kin.max_speed_violation,
+                max_acceleration_violation=kin.max_acceleration_violation,
+                max_steering_violation=kin.max_steering_violation,
+                max_lateral_acceleration_violation=kin.max_lateral_acceleration_violation,
+                max_jerk_violation=kin.max_jerk_violation,
+                max_steering_rate_violation=kin.max_steering_rate_violation,
+                failure_reasons=failure_reasons,
+                num_eval_samples=num_eval_samples,
+                max_eval_dt_s=float(max_eval_dt),
+                worst_actor_id=global_worst_actor,
+                worst_time_s=global_worst_time,
+            )
+
+        # 2. Adaptive dense resampling for inter-node collision & boundary checking (Python fallback).
         eval_t, eval_states, max_eval_dt = _resample_ego_trajectory(trajectory, cfg)
         ego_boxes = [
             self.geometry.footprint_box(float(s[0]), float(s[1]), float(s[3]))
@@ -475,18 +570,9 @@ class SafetyVerifier:
                 f"static_collision_or_clearance:{global_worst_actor}:{global_min_obs_clearance:.3f}m"
             )
 
-        # 5. Scenario probability coverage audit & per-scenario dynamic obstacle verification.
-        scenarios: list[tuple[str, float, dict[str, ActorPredictedTrajectory]]] = []
-        if scenario_tree is not None:
-            audit = scenario_tree.audit_probability_conservation()
-            if not audit.is_conserved:
-                failure_reasons.append("scenario_tree_probability_not_conserved")
-            scenarios.extend(_extract_scenarios_from_tree(scenario_tree))
-        for hyp in hypotheses:
-            scenarios.append((hyp.mode_id, float(hyp.conditional_probability), hyp.actor_trajectories))
-
-        scenario_results: dict[str, ScenarioSafetyResult] = {}
-        global_min_ttc: float | None = None
+        # 5. Per-scenario dynamic obstacle verification (Python fallback).
+        scenario_results = {}
+        global_min_ttc = None
         global_min_dyn_margin = float("inf")
 
         for scen_id, joint_prob, actor_trajs in scenarios:
