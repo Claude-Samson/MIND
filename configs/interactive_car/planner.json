@@ -1,0 +1,39 @@
+{
+  "planner_type": "interactive_car",
+  "vehicle_config": "vehicle.json",
+  "aime_config": "aime.json",
+  "optimizer_config": "optimizer.json",
+  "horizon_s": 4.0,
+  "num_path_pieces_per_edge": 2,
+  "num_time_pieces_per_edge": 2,
+  "samples_per_second": 5.0,
+  "max_iterations": 120,
+  "max_evaluations": 240,
+  "ftol": 1e-5,
+  "timeout_ms": 2500.0,
+  "default_corridor_half_width_m": 4.5,
+  "dynamic_obstacle_clearance_m": 1.0,
+  "max_rollout_pos_error_m": 0.8,
+  "use_warm_start": true,
+  "weights": {
+    "obstacle": 500.0,
+    "lane": 350.0,
+    "comfort_jerk": 0.8,
+    "comfort_steer_rate": 6.0,
+    "kinematic_bounds": 1200.0
+  },
+  "risk": {
+    "cvar_alpha": 0.8,
+    "lambda_risk": 1.0,
+    "cvar_smooth_beta": 8.0,
+    "scenario_feasibility_barrier_weight": 0.5,
+    "residual_speed_risk_weight": 0.2,
+    "default_shared_prefix_s": 1.2
+  },
+  "verifier": {
+    "min_obstacle_clearance_m": 0.25,
+    "min_lane_clearance_m": 0.0,
+    "min_ttc_s": 1.0
+  },
+  "legacy_predictor_config": "planners/mind/configs/demo_2.json"
+}

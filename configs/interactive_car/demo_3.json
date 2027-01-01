@@ -1,0 +1,26 @@
+{
+    "sim_name": "interactive_car_demo_3",
+    "seq_id": "08a8b0c9-f93f-4ade-bcaa-e5348aeca381",
+    "output_dir": "outputs/interactive_car_demo_3/",
+    "num_threads": 8,
+    "render": false,
+    "render_config": {
+        "mode": "fixed",
+        "camera_position": {
+            "x": 7200,
+            "y": 345,
+            "yaw": 1.5,
+            "elev": 90
+        }
+    },
+    "cl_agents": [
+        {
+            "id": "AV",
+            "enable_timestep": 0.0,
+            "semantic_lane": -1,
+            "target_velocity": 8,
+            "agent": "planners.interactive_car.agent_adapter:InteractiveCarAgent",
+            "planner_config": "configs/interactive_car/planner.json"
+        }
+    ]
+}

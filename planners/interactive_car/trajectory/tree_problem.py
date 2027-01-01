@@ -325,14 +325,20 @@ def build_tree_minco_from_scenario_tree(
 
     t0 = float(observation.timestamp)
     t_horizon_end = t0 + config.horizon_s
-    nom_speed = max(0.5 * (observation.ego.speed + target_speed_mps), 2.5)
+    max_acc_guess = 0.50 * vehicle_params.max_acceleration_mps2
+    max_dec_guess = 0.50 * vehicle_params.max_deceleration_mps2
     min_dur = config.risk.min_edge_duration_s
 
     def _samples_for_dur(dur: float) -> int:
         return max(config.min_samples_per_edge, int(round(dur * config.samples_per_second)) + 1)
 
-    def _scale_for_dur(dur: float) -> float:
-        return max(nom_speed * dur, 2.5)
+    def _reachable_scale(start_spd: float, dur: float) -> tuple[float, float]:
+        if target_speed_mps >= start_spd:
+            v_end = min(target_speed_mps, start_spd + max_acc_guess * dur)
+        else:
+            v_end = max(target_speed_mps, start_spd - max_dec_guess * dur, 0.0)
+        seg_dist = max(0.5 * (start_spd + v_end) * dur, 1.5)
+        return seg_dist, v_end
 
     # Identify active sub-tree rooted at scenario_tree.root containing only paths to valid leaves.
     valid_paths: dict[str, list[ScenarioNode]] = {
@@ -351,7 +357,9 @@ def build_tree_minco_from_scenario_tree(
         # Case A / C: ScenarioTree already starts with a single shared root child edge.
         first_node = scenario_tree.get_node(root_children[0])
         # Recursively map active nodes starting from first_node.
-        def _add_subtree(node: ScenarioNode, parent_eid: str | None, cur_t_start: float) -> None:
+        def _add_subtree(
+            node: ScenarioNode, parent_eid: str | None, cur_t_start: float, cur_spd: float
+        ) -> None:
             active_kids = [cid for cid in node.children_ids if cid in active_node_ids]
             raw_end = float(node.segment_end_s)
             if not active_kids:
@@ -363,6 +371,7 @@ def build_tree_minco_from_scenario_tree(
 
             eid = f"edge_{node.node_id}"
             dur = t_end - cur_t_start
+            seg_scale, v_end = _reachable_scale(cur_spd, dur)
             topo = ""
             if node.parent_id is not None and (node.parent_id, node.node_id) in scenario_tree.edges:
                 topo = scenario_tree.edges[(node.parent_id, node.node_id)].topology_signature
@@ -372,7 +381,7 @@ def build_tree_minco_from_scenario_tree(
                     parent_edge_id=parent_eid,
                     t_start_s=cur_t_start,
                     t_end_s=t_end,
-                    path_scale_m=_scale_for_dur(dur),
+                    path_scale_m=seg_scale,
                     num_path_pieces=config.num_path_pieces_per_edge,
                     num_time_pieces=config.num_time_pieces_per_edge,
                     num_eval_samples=_samples_for_dur(dur),
@@ -382,9 +391,9 @@ def build_tree_minco_from_scenario_tree(
             )
             node_to_edge_id[node.node_id] = eid
             for cid in active_kids:
-                _add_subtree(scenario_tree.get_node(cid), eid, t_end)
+                _add_subtree(scenario_tree.get_node(cid), eid, t_end, v_end)
 
-        _add_subtree(first_node, None, t0)
+        _add_subtree(first_node, None, t0, float(observation.ego.speed))
     else:
         # Case B: Multiple depth-1 children from root -> insert a single shared commitment prefix!
         min_child_end = min(float(scenario_tree.get_node(cid).segment_end_s) for cid in root_children)
@@ -393,6 +402,7 @@ def build_tree_minco_from_scenario_tree(
         if t_branch <= t0 + 0.5 * min_dur:
             t_branch = t0 + min(0.5 * config.horizon_s, min_dur)
         prefix_dur = t_branch - t0
+        prefix_scale, v_branch = _reachable_scale(float(observation.ego.speed), prefix_dur)
         prefix_id = "edge_shared_prefix"
         edge_specs.append(
             TreeEdgeSpec(
@@ -400,7 +410,7 @@ def build_tree_minco_from_scenario_tree(
                 parent_edge_id=None,
                 t_start_s=t0,
                 t_end_s=t_branch,
-                path_scale_m=_scale_for_dur(prefix_dur),
+                path_scale_m=prefix_scale,
                 num_path_pieces=config.num_path_pieces_per_edge,
                 num_time_pieces=config.num_time_pieces_per_edge,
                 num_eval_samples=_samples_for_dur(prefix_dur),
@@ -409,7 +419,9 @@ def build_tree_minco_from_scenario_tree(
             )
         )
 
-        def _add_branch(node: ScenarioNode, parent_eid: str, cur_t_start: float) -> None:
+        def _add_branch(
+            node: ScenarioNode, parent_eid: str, cur_t_start: float, cur_spd: float
+        ) -> None:
             active_kids = [cid for cid in node.children_ids if cid in active_node_ids]
             raw_end = float(node.segment_end_s)
             if not active_kids:
@@ -418,6 +430,7 @@ def build_tree_minco_from_scenario_tree(
                 t_end = max(cur_t_start + min_dur, min(raw_end, t_horizon_end - min_dur))
             eid = f"edge_{node.node_id}"
             dur = t_end - cur_t_start
+            seg_scale, v_end = _reachable_scale(cur_spd, dur)
             topo = ""
             if node.parent_id is not None and (node.parent_id, node.node_id) in scenario_tree.edges:
                 topo = scenario_tree.edges[(node.parent_id, node.node_id)].topology_signature
@@ -427,7 +440,7 @@ def build_tree_minco_from_scenario_tree(
                     parent_edge_id=parent_eid,
                     t_start_s=cur_t_start,
                     t_end_s=t_end,
-                    path_scale_m=_scale_for_dur(dur),
+                    path_scale_m=seg_scale,
                     num_path_pieces=config.num_path_pieces_per_edge,
                     num_time_pieces=config.num_time_pieces_per_edge,
                     num_eval_samples=_samples_for_dur(dur),
@@ -437,10 +450,10 @@ def build_tree_minco_from_scenario_tree(
             )
             node_to_edge_id[node.node_id] = eid
             for cid in active_kids:
-                _add_branch(scenario_tree.get_node(cid), eid, t_end)
+                _add_branch(scenario_tree.get_node(cid), eid, t_end, v_end)
 
         for cid in root_children:
-            _add_branch(scenario_tree.get_node(cid), prefix_id, t_branch)
+            _add_branch(scenario_tree.get_node(cid), prefix_id, t_branch, v_branch)
 
     root_scale = edge_specs[0].path_scale_m
     ego = observation.ego
@@ -545,18 +558,27 @@ class TreeTrajectoryObjective:
             qw[1:-1] = 0.5 * (dt[:-1] + dt[1:])
             self.edge_quad_w[eid] = qw
 
-        # Precompute dynamic circles interpolated onto each edge's exact timestamps for each scenario passing through it.
-        self.edge_scen_dyn_circles: dict[tuple[str, int], list[DynamicCircleObstacle]] = {}
+        # Precompute vectorized dynamic obstacle tensors per (edge, scenario_idx):
+        # centers [M, N, 2], radii [M, N], valid [M, N] for single-broadcast evaluation.
+        self.edge_scen_dyn_packed: dict[tuple[str, int], tuple[np.ndarray, np.ndarray, np.ndarray] | None] = {}
         for s_idx, b in enumerate(self.bindings):
             for eid in b.edge_path:
                 spec = tree_minco.edge_specs[eid]
                 ts_edge = spec.t_start_s + tree_minco.layouts[eid].rel_times
-                self.edge_scen_dyn_circles[(eid, s_idx)] = dynamic_circles_from_hypothesis(
+                circles = dynamic_circles_from_hypothesis(
                     b.full_hypothesis,
                     ts_edge,
                     ego_id=self.ego_id,
                     sigma_inflation=sigma_inflation,
+                    max_relevant_distance_m=28.0,
                 )
+                if circles:
+                    c_arr = np.stack([c.centers for c in circles], axis=0)      # [M, N, 2]
+                    r_arr = np.stack([c.radii for c in circles], axis=0)        # [M, N]
+                    v_arr = np.stack([c.valid_mask for c in circles], axis=0)   # [M, N]
+                    self.edge_scen_dyn_packed[(eid, s_idx)] = (c_arr, r_arr, v_arr)
+                else:
+                    self.edge_scen_dyn_packed[(eid, s_idx)] = None
 
         # Precompute which scenario indices pass through each edge.
         self.edge_to_scenarios: dict[str, list[int]] = {eid: [] for eid in tree_minco.edge_order}
@@ -708,29 +730,33 @@ class TreeTrajectoryObjective:
             r_kin += float(w.kinematic_bounds * np.sum(qw * (p_vl + p_vu)))
             rk_v += w.kinematic_bounds * qw * (-dp_vl + dp_vu)
 
-            p_al, dp_al = _smooth_hinge_and_grad(p.min_acceleration_mps2 - ev.accel_lon)
-            p_au, dp_au = _smooth_hinge_and_grad(ev.accel_lon - p.max_acceleration_mps2)
+            a_min_b = 0.90 * p.min_acceleration_mps2
+            a_max_b = 0.90 * p.max_acceleration_mps2
+            p_al, dp_al = _smooth_hinge_and_grad(a_min_b - ev.accel_lon)
+            p_au, dp_au = _smooth_hinge_and_grad(ev.accel_lon - a_max_b)
             r_kin += float(w.kinematic_bounds * np.sum(qw * (p_al + p_au)))
             rk_a += w.kinematic_bounds * qw * (-dp_al + dp_au)
 
-            p_dl, dp_dl = _smooth_hinge_and_grad(-ev.steering - p.max_steering_rad)
-            p_du, dp_du = _smooth_hinge_and_grad(ev.steering - p.max_steering_rad)
+            d_b = 0.92 * p.max_steering_rad
+            p_dl, dp_dl = _smooth_hinge_and_grad(-ev.steering - d_b)
+            p_du, dp_du = _smooth_hinge_and_grad(ev.steering - d_b)
             r_kin += float(w.kinematic_bounds * np.sum(qw * (p_dl + p_du)))
             rk_delta += w.kinematic_bounds * qw * (-dp_dl + dp_du)
 
-            p_yl, dp_yl = _smooth_hinge_and_grad(-ev.accel_lat - p.max_lateral_acceleration_mps2)
-            p_yu, dp_yu = _smooth_hinge_and_grad(ev.accel_lat - p.max_lateral_acceleration_mps2)
+            ay_b = 0.92 * p.max_lateral_acceleration_mps2
+            p_yl, dp_yl = _smooth_hinge_and_grad(-ev.accel_lat - ay_b)
+            p_yu, dp_yu = _smooth_hinge_and_grad(ev.accel_lat - ay_b)
             r_kin += float(w.kinematic_bounds * np.sum(qw * (p_yl + p_yu)))
             rk_ay += w.kinematic_bounds * qw * (-dp_yl + dp_yu)
 
-            sr_b = 0.90 * p.max_steering_rate_radps
+            sr_b = 0.78 * p.max_steering_rate_radps
             p_sl, dp_sl = _smooth_hinge_and_grad(-ev.steering_rate - sr_b)
             p_su, dp_su = _smooth_hinge_and_grad(ev.steering_rate - sr_b)
             r_kin += float(w.kinematic_bounds * np.sum(qw * (p_sl + p_su)))
             rk_sr += w.kinematic_bounds * qw * (-dp_sl + dp_su)
 
             j_norm = np.sqrt(np.sum(ev.jerk_vec**2, axis=-1) + 1e-8)
-            j_b = 0.85 * p.max_jerk_mps3
+            j_b = 0.75 * p.max_jerk_mps3
             p_jk, dp_jk = _smooth_hinge_and_grad(j_norm - j_b)
             if np.any(p_jk > 0.0):
                 r_kin += float(w.kinematic_bounds * np.sum(qw * p_jk))
@@ -762,43 +788,48 @@ class TreeTrajectoryObjective:
         }
         return non_risk_cost, base_risk_cost, nr_grads, rk_grads
 
-    def _eval_edge_dynamic_risk(
+    def _eval_edge_dynamic_risk_packed(
         self,
         eid: str,
         ev: PathTimeEvaluation,
-        dyn_circles: Sequence[DynamicCircleObstacle],
+        packed: tuple[np.ndarray, np.ndarray, np.ndarray] | None,
     ) -> tuple[float, np.ndarray, np.ndarray]:
-        """Dynamic multi-circle obstacle risk cost & ``(g_pos, g_ps)`` for one ``(edge, scenario)``."""
+        """Vectorized multi-circle dynamic obstacle risk cost & ``(g_pos, g_ps)``."""
         w_obs = self.weights.obstacle
         N = ev.rel_times.shape[0]
         g_pos = np.zeros((N, 2), dtype=np.float64)
         g_ps = np.zeros((N, 2), dtype=np.float64)
-        if w_obs <= 0.0 or not dyn_circles:
+        if w_obs <= 0.0 or packed is None:
             return 0.0, g_pos, g_ps
 
-        qw = self.edge_quad_w[eid]
+        obs_c, obs_r, obs_v = packed  # [M, N, 2], [M, N], [M, N]
+        qw = self.edge_quad_w[eid]    # [N]
         sigma = ev.sigma
         sigma3 = sigma**3
         t_hat = ev.p_s / sigma[:, None]
-        cost = 0.0
 
-        for d_off in self.ego_circle_offsets:
-            c_ego = ev.positions + d_off * t_hat
-            g_ce = np.zeros((N, 2), dtype=np.float64)
-            for dc in dyn_circles:
-                diff = c_ego - dc.centers
-                dist = np.sqrt(np.sum(diff * diff, axis=-1) + 1e-10)
-                safe_r = self.ego_circle_radius + dc.radii + self.dynamic_obstacle_clearance_m
-                viol = np.where(dc.valid_mask, safe_r - dist, 0.0)
-                pen, dpen = _smooth_hinge_and_grad(viol)
-                if np.any(pen > 0.0):
-                    cost += float(w_obs * np.sum(qw * pen))
-                    g_ce += (-(w_obs * qw * dpen) / dist)[:, None] * diff
-            if np.any(g_ce != 0.0):
-                g_pos += g_ce
-                g_dot_ps = np.sum(g_ce * ev.p_s, axis=-1)
-                g_ps += d_off * (g_ce / sigma[:, None] - (g_dot_ps / sigma3)[:, None] * ev.p_s)
-        return float(cost), g_pos, g_ps
+        # Ego circles: [C, N, 2]
+        c_ego = ev.positions[None, :, :] + self.ego_circle_offsets[:, None, None] * t_hat[None, :, :]
+        # Broadcast diff: [C, M, N, 2]
+        diff = c_ego[:, None, :, :] - obs_c[None, :, :, :]
+        dist = np.sqrt(np.sum(diff * diff, axis=-1) + 1e-10)  # [C, M, N]
+        safe_r = self.ego_circle_radius + obs_r[None, :, :] + self.dynamic_obstacle_clearance_m
+        viol = np.where(obs_v[None, :, :], safe_r - dist, 0.0)
+        pen, dpen = _smooth_hinge_and_grad(viol)
+        if not np.any(pen > 0.0):
+            return 0.0, g_pos, g_ps
+
+        cost = float(w_obs * np.sum(pen * qw[None, None, :]))
+        # scale: [C, M, N]
+        scale = -(w_obs * dpen * qw[None, None, :]) / dist
+        g_ce = np.sum(scale[:, :, :, None] * diff, axis=1)  # [C, N, 2]
+
+        g_pos = np.sum(g_ce, axis=0)  # [N, 2]
+        # Pull back tangent lever arm across all ego circles simultaneously.
+        weighted_g = np.sum(self.ego_circle_offsets[:, None, None] * g_ce, axis=0)  # [N, 2]
+        wg_dot_ps = np.sum(weighted_g * ev.p_s, axis=-1)
+        g_ps = weighted_g / sigma[:, None] - (wg_dot_ps / sigma3)[:, None] * ev.p_s
+        return cost, g_pos, g_ps
 
     def evaluate_with_probabilities(
         self,
@@ -855,8 +886,8 @@ class TreeTrajectoryObjective:
             s_risk = 0.0
             for eid in b.edge_path:
                 ev = tree_eval.edge_evals[eid].eval_data
-                d_cost, d_gpos, d_gps = self._eval_edge_dynamic_risk(
-                    eid, ev, self.edge_scen_dyn_circles[(eid, s_idx)]
+                d_cost, d_gpos, d_gps = self._eval_edge_dynamic_risk_packed(
+                    eid, ev, self.edge_scen_dyn_packed[(eid, s_idx)]
                 )
                 scen_dyn_risk[(eid, s_idx)] = d_cost
                 scen_dyn_grads[(eid, s_idx)] = (d_gpos, d_gps)
@@ -1004,31 +1035,53 @@ class TreeMINCOPlanner:
         observation: ObservationFrame,
         target_speed_mps: float,
     ) -> np.ndarray:
-        """Build route-aligned initial guess across all tree edges."""
+        """Build physically reachable route-aligned initial guess across all tree edges."""
         Z = np.zeros(tree_minco.num_variables, dtype=np.float64)
         ego = observation.ego
         end_pos_by_edge: dict[str, np.ndarray] = {}
         end_hdg_by_edge: dict[str, float] = {}
+        end_spd_by_edge: dict[str, float] = {}
+        max_acc_guess = 0.50 * self.params.max_acceleration_mps2
+        max_dec_guess = 0.50 * self.params.max_deceleration_mps2
 
         for eid in tree_minco.edge_order:
             spec = tree_minco.edge_specs[eid]
+            lay = tree_minco.layouts[eid]
             if spec.parent_edge_id is None:
                 start_pos = ego.position
                 start_hdg = ego.heading
+                start_spd = ego.speed
             else:
                 start_pos = end_pos_by_edge[spec.parent_edge_id]
                 start_hdg = end_hdg_by_edge[spec.parent_edge_id]
+                start_spd = end_spd_by_edge[spec.parent_edge_id]
+
+            dur = spec.duration_s
+            # Reachable speed at end of this edge respecting acceleration/deceleration bounds.
+            if target_speed_mps >= start_spd:
+                v_end_guess = min(target_speed_mps, start_spd + max_acc_guess * dur)
+            else:
+                v_end_guess = max(target_speed_mps, start_spd - max_dec_guess * dur, 0.0)
+            seg_dist = max(0.5 * (start_spd + v_end_guess) * dur, 1.5)
 
             q, p_end, ps_end = _sample_route_points(
-                start_pos, start_hdg, observation.route_polyline, spec.path_scale_m, spec.num_path_pieces
+                start_pos, start_hdg, observation.route_polyline, seg_dist, spec.num_path_pieces
             )
-            s_dot_end = max(0.05, target_speed_mps / spec.path_scale_m)
+            ps_norm = max(float(np.linalg.norm(ps_end)), 1.0)
+            s_dot_end = max(0.05, v_end_guess / ps_norm)
+            # Carry smooth acceleration across internal branch nodes to avoid zero-accel dips & mid-edge spikes.
+            s_ddot_end = (
+                float((v_end_guess - start_spd) / max(dur, 1e-3)) / ps_norm
+                if (lay.is_internal and abs(target_speed_mps - v_end_guess) > 0.5)
+                else 0.0
+            )
             blk = tree_minco.pack_edge_block(
-                eid, q, p_end, ps_end, s_dot_end=s_dot_end, kappa_end=0.0, s_ddot_end=0.0
+                eid, q, p_end, ps_end, s_dot_end=s_dot_end, kappa_end=0.0, s_ddot_end=s_ddot_end
             )
             Z[tree_minco.edge_slice(eid)] = blk
             end_pos_by_edge[eid] = p_end
             end_hdg_by_edge[eid] = math.atan2(float(ps_end[1]), float(ps_end[0]))
+            end_spd_by_edge[eid] = v_end_guess
 
         return Z
 
@@ -1139,17 +1192,37 @@ class TreeMINCOPlanner:
         tree_minco, bindings, residual_mass = built
         static_circles = circles_from_static_obstacles(static_obstacles)
 
+        # Crop long route polylines to a local window around ego for fast projection inside L-BFGS.
+        local_route = observation.route_polyline
+        if local_route.ndim == 2 and local_route.shape[0] > 30:
+            d_route = np.linalg.norm(local_route - observation.ego.position[None, :], axis=1)
+            i_near = int(np.argmin(d_route))
+            lo = max(0, i_near - 10)
+            hi = min(local_route.shape[0], i_near + 35)
+            local_route = local_route[lo:hi]
+        local_corridor = corridor
+        if corridor is not None and corridor.centerline.shape[0] > 30:
+            d_cl = np.linalg.norm(corridor.centerline - observation.ego.position[None, :], axis=1)
+            i_near = int(np.argmin(d_cl))
+            lo = max(0, i_near - 10)
+            hi = min(corridor.centerline.shape[0], i_near + 35)
+            local_corridor = DrivableCorridor(
+                centerline=corridor.centerline[lo:hi],
+                half_width_left_m=corridor.half_width_left_m,
+                half_width_right_m=corridor.half_width_right_m,
+            )
+
         obj = TreeTrajectoryObjective(
             tree_minco,
             bindings,
             self.params,
-            route_polyline=observation.route_polyline,
+            route_polyline=local_route,
             target_speed_mps=v_target,
             ego_id=observation.ego.actor_id,
             weights=cfg.weights,
             risk_config=cfg.risk,
             static_circles=static_circles,
-            corridor=corridor,
+            corridor=local_corridor,
             obstacle_clearance_m=cfg.obstacle_clearance_m,
             dynamic_obstacle_clearance_m=cfg.dynamic_obstacle_clearance_m,
             lane_clearance_m=cfg.lane_clearance_m,

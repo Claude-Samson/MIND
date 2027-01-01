@@ -135,11 +135,20 @@ def dynamic_circles_from_hypothesis(
     default_width: float = 1.9,
     num_circles_per_actor: int = 2,
     sigma_inflation: float = 0.0,
+    max_relevant_distance_m: float | None = 35.0,
 ) -> list[DynamicCircleObstacle]:
-    """Interpolate each external actor in ``hypothesis`` onto ``eval_timestamps`` as covering circles."""
+    """Interpolate each relevant external actor in ``hypothesis`` onto ``eval_timestamps`` as covering circles."""
     ts_eval = np.asarray(eval_timestamps, dtype=np.float64).reshape(-1)
     N = ts_eval.shape[0]
     out: list[DynamicCircleObstacle] = []
+
+    ego_ref_xy: np.ndarray | None = None
+    if max_relevant_distance_m is not None and ego_id in hypothesis.actor_trajectories:
+        et = hypothesis.actor_trajectories[ego_id]
+        if et.timestamps.shape[0] >= 1:
+            ex = np.interp(ts_eval, et.timestamps, et.positions[:, 0])
+            ey = np.interp(ts_eval, et.timestamps, et.positions[:, 1])
+            ego_ref_xy = np.stack([ex, ey], axis=-1)
 
     for aid, traj in hypothesis.actor_trajectories.items():
         if aid == ego_id:
@@ -154,6 +163,10 @@ def dynamic_circles_from_hypothesis(
 
         px = np.interp(ts_eval, t_src, pos_src[:, 0])
         py = np.interp(ts_eval, t_src, pos_src[:, 1])
+        if ego_ref_xy is not None and max_relevant_distance_m is not None:
+            dists_to_ego = np.hypot(px - ego_ref_xy[:, 0], py - ego_ref_xy[:, 1])
+            if float(np.min(dists_to_ego[valid])) > max_relevant_distance_m:
+                continue
         if traj.headings is not None:
             # Unwrap headings for smooth linear interpolation.
             h_unwrapped = np.unwrap(traj.headings)

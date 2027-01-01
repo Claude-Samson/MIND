@@ -66,14 +66,26 @@ class OrientedBox2D:
         return local @ rot.T + self.center
 
 
-def _point_to_segment_distance(pt: np.ndarray, a: np.ndarray, b: np.ndarray) -> float:
-    ab = b - a
-    ab_len_sq = float(np.dot(ab, ab))
+def _point_to_segment_distance_xy(
+    px: float, py: float, ax: float, ay: float, bx: float, by: float
+) -> float:
+    abx = bx - ax
+    aby = by - ay
+    ab_len_sq = abx * abx + aby * aby
     if ab_len_sq <= 1e-12:
-        return float(np.linalg.norm(pt - a))
-    t = float(np.clip(np.dot(pt - a, ab) / ab_len_sq, 0.0, 1.0))
-    proj = a + t * ab
-    return float(np.linalg.norm(pt - proj))
+        return math.hypot(px - ax, py - ay)
+    t = ((px - ax) * abx + (py - ay) * aby) / ab_len_sq
+    if t < 0.0:
+        t = 0.0
+    elif t > 1.0:
+        t = 1.0
+    return math.hypot(px - (ax + t * abx), py - (ay + t * aby))
+
+
+def _point_to_segment_distance(pt: np.ndarray, a: np.ndarray, b: np.ndarray) -> float:
+    return _point_to_segment_distance_xy(
+        float(pt[0]), float(pt[1]), float(a[0]), float(a[1]), float(b[0]), float(b[1])
+    )
 
 
 def point_in_convex_polygon(point: np.ndarray, ccw_vertices: np.ndarray, *, tol: float = 1e-9) -> bool:
@@ -92,6 +104,32 @@ def point_in_convex_polygon(point: np.ndarray, ccw_vertices: np.ndarray, *, tol:
     return True
 
 
+def _box_corners_and_axes_xy(
+    box: OrientedBox2D,
+) -> tuple[
+    tuple[tuple[float, float], tuple[float, float], tuple[float, float], tuple[float, float]],
+    float,
+    float,
+]:
+    c = math.cos(box.heading)
+    s = math.sin(box.heading)
+    hl = 0.5 * box.length
+    hw = 0.5 * box.width
+    hlc = hl * c
+    hls = hl * s
+    hws = hw * s
+    hwc = hw * c
+    cx = box.center_x
+    cy = box.center_y
+    corners = (
+        (cx + hlc - hws, cy + hls + hwc),
+        (cx - hlc - hws, cy - hls + hwc),
+        (cx - hlc + hws, cy - hls - hwc),
+        (cx + hlc + hws, cy + hls - hwc),
+    )
+    return corners, c, s
+
+
 def obb_signed_distance(box_a: OrientedBox2D, box_b: OrientedBox2D) -> float:
     """Exact signed distance between two 2D oriented bounding boxes via SAT.
 
@@ -99,19 +137,36 @@ def obb_signed_distance(box_a: OrientedBox2D, box_b: OrientedBox2D) -> float:
     - Zero: touching boundary.
     - Negative: negated minimum translation penetration depth (overlapping).
     """
-    corners_a = box_a.corners()
-    corners_b = box_b.corners()
-    axes = np.vstack([box_a.axes(), box_b.axes()])
+    ca, cos_a, sin_a = _box_corners_and_axes_xy(box_a)
+    cb, cos_b, sin_b = _box_corners_and_axes_xy(box_b)
+    axes = (
+        (cos_a, sin_a),
+        (-sin_a, cos_a),
+        (cos_b, sin_b),
+        (-sin_b, cos_b),
+    )
 
     max_separation = -float("inf")
     separated = False
-    for axis in axes:
-        proj_a = corners_a @ axis
-        proj_b = corners_b @ axis
-        min_a, max_a = float(np.min(proj_a)), float(np.max(proj_a))
-        min_b, max_b = float(np.min(proj_b)), float(np.max(proj_b))
+    for ax, ay in axes:
+        pa0 = ca[0][0] * ax + ca[0][1] * ay
+        pa1 = ca[1][0] * ax + ca[1][1] * ay
+        pa2 = ca[2][0] * ax + ca[2][1] * ay
+        pa3 = ca[3][0] * ax + ca[3][1] * ay
+        min_a = min(pa0, pa1, pa2, pa3)
+        max_a = max(pa0, pa1, pa2, pa3)
+
+        pb0 = cb[0][0] * ax + cb[0][1] * ay
+        pb1 = cb[1][0] * ax + cb[1][1] * ay
+        pb2 = cb[2][0] * ax + cb[2][1] * ay
+        pb3 = cb[3][0] * ax + cb[3][1] * ay
+        min_b = min(pb0, pb1, pb2, pb3)
+        max_b = max(pb0, pb1, pb2, pb3)
+
         # Positive gap if disjoint along this axis, negative overlap if intersecting.
-        gap = max(min_b - max_a, min_a - max_b)
+        g1 = min_b - max_a
+        g2 = min_a - max_b
+        gap = g1 if g1 > g2 else g2
         if gap > 0.0:
             separated = True
         if gap > max_separation:
@@ -123,14 +178,18 @@ def obb_signed_distance(box_a: OrientedBox2D, box_b: OrientedBox2D) -> float:
 
     # Disjoint convex polygons: exact Euclidean distance is minimum vertex-to-edge distance.
     min_dist = float("inf")
-    for p in corners_a:
+    for px, py in ca:
         for j in range(4):
-            d = _point_to_segment_distance(p, corners_b[j], corners_b[(j + 1) % 4])
+            b0 = cb[j]
+            b1 = cb[(j + 1) & 3]
+            d = _point_to_segment_distance_xy(px, py, b0[0], b0[1], b1[0], b1[1])
             if d < min_dist:
                 min_dist = d
-    for p in corners_b:
+    for px, py in cb:
         for j in range(4):
-            d = _point_to_segment_distance(p, corners_a[j], corners_a[(j + 1) % 4])
+            a0 = ca[j]
+            a1 = ca[(j + 1) & 3]
+            d = _point_to_segment_distance_xy(px, py, a0[0], a0[1], a1[0], a1[1])
             if d < min_dist:
                 min_dist = d
     return float(min_dist)

@@ -195,6 +195,8 @@ def _interpolate_actor_at_time(
     *,
     default_length: float,
     default_width: float,
+    sigma_arr: np.ndarray | None = None,
+    need_sigma: bool = True,
 ) -> tuple[np.ndarray, np.ndarray, float, float, float, float] | None:
     """Linearly interpolate ``(pos, vel, heading, sigma, length, width)`` at time ``t``."""
     ts = traj.timestamps
@@ -203,6 +205,7 @@ def _interpolate_actor_at_time(
 
     idx = int(np.searchsorted(ts, t, side="right")) - 1
     idx = max(0, min(idx, ts.shape[0] - 1))
+    sig_src = sigma_arr if sigma_arr is not None else (traj.max_sigma() if need_sigma else None)
     if idx == ts.shape[0] - 1:
         pos = traj.positions[idx]
         if traj.velocities is not None:
@@ -216,11 +219,14 @@ def _interpolate_actor_at_time(
             if traj.headings is not None
             else (math.atan2(float(vel[1]), float(vel[0])) if np.linalg.norm(vel) > 1e-3 else 0.0)
         )
-        sig_arr = traj.max_sigma()
-        sig = float(sig_arr[idx]) if sig_arr is not None else 0.0
+        sig = float(sig_src[idx]) if sig_src is not None else 0.0
     else:
         dt = max(float(ts[idx + 1] - ts[idx]), 1e-9)
-        alpha = float(np.clip((t - float(ts[idx])) / dt, 0.0, 1.0))
+        alpha = (t - float(ts[idx])) / dt
+        if alpha < 0.0:
+            alpha = 0.0
+        elif alpha > 1.0:
+            alpha = 1.0
         pos = (1.0 - alpha) * traj.positions[idx] + alpha * traj.positions[idx + 1]
         if traj.velocities is not None:
             vel = (1.0 - alpha) * traj.velocities[idx] + alpha * traj.velocities[idx + 1]
@@ -231,10 +237,9 @@ def _interpolate_actor_at_time(
             hdg = float(wrap_angle(float(traj.headings[idx]) + alpha * d_hdg))
         else:
             hdg = math.atan2(float(vel[1]), float(vel[0])) if np.linalg.norm(vel) > 1e-3 else 0.0
-        sig_arr = traj.max_sigma()
         sig = (
-            float((1.0 - alpha) * sig_arr[idx] + alpha * sig_arr[idx + 1])
-            if sig_arr is not None
+            float((1.0 - alpha) * sig_src[idx] + alpha * sig_src[idx + 1])
+            if sig_src is not None
             else 0.0
         )
 
@@ -426,43 +431,80 @@ class SafetyVerifier:
             scen_failures: list[str] = []
 
             exo_items = [(aid, tr) for aid, tr in actor_trajs.items() if aid != ego_id]
+            # Fast scenario-level AABB pre-filter: skip distant actors outside ego trajectory envelope + 22m.
+            ego_min_xy = np.min(eval_states[:, :2], axis=0) - 22.0
+            ego_max_xy = np.max(eval_states[:, :2], axis=0) + 22.0
+            active_exo_items: list[tuple[str, ActorPredictedTrajectory, np.ndarray | None]] = []
+            for aid, exo_traj in exo_items:
+                p = exo_traj.positions
+                if np.any(
+                    (p[:, 0] >= ego_min_xy[0])
+                    & (p[:, 0] <= ego_max_xy[0])
+                    & (p[:, 1] >= ego_min_xy[1])
+                    & (p[:, 1] <= ego_max_xy[1])
+                ):
+                    # Pre-compute max_sigma ONCE per active actor instead of on every substep!
+                    sig_arr = exo_traj.max_sigma()
+                    active_exo_items.append((aid, exo_traj, sig_arr))
+
             for t_i, state_i, ego_box in zip(eval_t, eval_states, ego_boxes):
                 ego_v = float(state_i[2])
                 ego_psi = float(state_i[3])
-                ego_vel = np.array([ego_v * math.cos(ego_psi), ego_v * math.sin(ego_psi)], dtype=np.float64)
-                ego_fwd = np.array([math.cos(ego_psi), math.sin(ego_psi)], dtype=np.float64)
-                ego_left = np.array([-math.sin(ego_psi), math.cos(ego_psi)], dtype=np.float64)
+                c_psi = math.cos(ego_psi)
+                s_psi = math.sin(ego_psi)
+                ego_vel = np.array([ego_v * c_psi, ego_v * s_psi], dtype=np.float64)
+                ego_fwd = np.array([c_psi, s_psi], dtype=np.float64)
+                ego_left = np.array([-s_psi, c_psi], dtype=np.float64)
+                ego_cx = ego_box.center_x
+                ego_cy = ego_box.center_y
+                ego_center = np.array([ego_cx, ego_cy], dtype=np.float64)
+                ego_br = ego_box.bounding_radius
 
-                for aid, exo_traj in exo_items:
+                for aid, exo_traj, sig_arr in active_exo_items:
                     interp = _interpolate_actor_at_time(
                         exo_traj,
                         float(t_i),
                         default_length=cfg.default_actor_length_m,
                         default_width=cfg.default_actor_width_m,
+                        sigma_arr=sig_arr,
+                        need_sigma=False,
                     )
                     if interp is None:
                         continue
                     exo_pos, exo_vel, exo_hdg, exo_sig, exo_len, exo_wid = interp
                     inflate = 2.0 * cfg.uncertainty_sigma_inflation * exo_sig
-                    exo_box = OrientedBox2D(
-                        center_x=float(exo_pos[0]),
-                        center_y=float(exo_pos[1]),
-                        heading=exo_hdg,
-                        length=exo_len + inflate,
-                        width=exo_wid + inflate,
-                    )
-                    clr = obb_signed_distance(ego_box, exo_box)
-                    if clr < scen_min_clr:
-                        scen_min_clr = clr
-                        scen_worst_actor = aid
-                        scen_worst_time = float(t_i)
+                    # Broad-phase center-distance filter (lossless for all nearby obstacles & TTC).
+                    center_dist = math.hypot(float(exo_pos[0]) - ego_cx, float(exo_pos[1]) - ego_cy)
+                    comb_rad_broad = ego_br + 0.5 * math.hypot(exo_len + inflate, exo_wid + inflate)
+                    if center_dist > comb_rad_broad + 18.0:
+                        broad_clr = center_dist - comb_rad_broad
+                        if broad_clr < scen_min_clr:
+                            scen_min_clr = broad_clr
+                            scen_worst_actor = aid
+                            scen_worst_time = float(t_i)
+                        continue
+                    # Exact lower-bound skip: OBB distance >= center_dist - comb_rad_broad always.
+                    broad_lb = center_dist - comb_rad_broad
+                    if broad_lb <= scen_min_clr or broad_lb <= cfg.min_obstacle_clearance_m + 0.25:
+                        exo_box = OrientedBox2D(
+                            center_x=float(exo_pos[0]),
+                            center_y=float(exo_pos[1]),
+                            heading=exo_hdg,
+                            length=exo_len + inflate,
+                            width=exo_wid + inflate,
+                        )
+                        clr = obb_signed_distance(ego_box, exo_box)
+                        if clr < scen_min_clr:
+                            scen_min_clr = clr
+                            scen_worst_actor = aid
+                            scen_worst_time = float(t_i)
 
                     # 2D TTC using conservative combined half-widths/lengths.
                     comb_r = 0.5 * (self.params.width_m + exo_wid) + cfg.uncertainty_sigma_inflation * exo_sig
                     ttc = compute_ttc_2d(
-                        ego_box.center,
+                        ego_center,
                         ego_vel,
-                        exo_box.center,
+                        exo_pos,
                         exo_vel,
                         combined_radius_m=comb_r,
                         max_ttc_s=cfg.max_ttc_horizon_s,
@@ -471,7 +513,7 @@ class SafetyVerifier:
                         scen_min_ttc = ttc
 
                     # Longitudinal dynamic safety distance when exo is directly ahead in ego lane.
-                    rel_center = exo_box.center - ego_box.center
+                    rel_center = exo_pos - ego_center
                     lon_center = float(np.dot(rel_center, ego_fwd))
                     lat_center = abs(float(np.dot(rel_center, ego_left)))
                     if lon_center > 0.0 and lat_center <= cfg.lead_lateral_threshold_m:

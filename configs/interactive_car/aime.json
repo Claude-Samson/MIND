@@ -1,0 +1,10 @@
+{
+  "mode": "interaction_aware",
+  "horizon_s": 4.0,
+  "sample_period_s": 0.1,
+  "max_depth": 2,
+  "max_total_nodes": 16,
+  "max_leaf_nodes": 4,
+  "max_prediction_calls": 8,
+  "time_budget_ms": 200.0
+}

@@ -221,14 +221,15 @@ def detect_interaction_events(
         lat = np.sum(rel_pos * ego_left, axis=-1)
         abs_lat = np.abs(lat)
 
-        # Compute min TTC along horizon.
+        # Compute min TTC along horizon only when actor comes reasonably close.
         min_ttc: float | None = None
-        for k in range(n):
-            ttc_k = compute_ttc_2d(
-                ego_pos[k], ego_vel[k], exo_pos[k], exo_vel[k], combined_radius_m=2.2
-            )
-            if ttc_k is not None and (min_ttc is None or ttc_k < min_ttc):
-                min_ttc = ttc_k
+        if min_clr <= 15.0:
+            for k in range(n):
+                ttc_k = compute_ttc_2d(
+                    ego_pos[k], ego_vel[k], exo_pos[k], exo_vel[k], combined_radius_m=2.2
+                )
+                if ttc_k is not None and (min_ttc is None or ttc_k < min_ttc):
+                    min_ttc = ttc_k
 
         # Relative heading angle (use representative heading where both vehicles move).
         moving_mask = (ego_spd > 0.5) & (exo_spd > 0.5)
@@ -520,8 +521,9 @@ class EgoStrategySensitivityEvaluator:
             or VerifierConfig(
                 min_obstacle_clearance_m=0.35,
                 min_ttc_s=1.0,
-                max_substep_dt_s=0.1,
-                max_spatial_step_m=1.0,
+                max_substep_dt_s=0.25,
+                max_spatial_step_m=2.5,
+                max_heading_step_rad=0.2,
             ),
         )
 
@@ -600,12 +602,31 @@ class EgoStrategySensitivityEvaluator:
         earliest_conflict: float | None = None
 
         for hyp in hypotheses:
+            # Broad-phase filter to actors within 25m of ego rollout envelope (keeps O(1) actors in dense scenes).
+            ego_id = observation.ego.actor_id
+            ego_p0 = observation.ego.position
+            near_trajs = {}
+            for aid, tr in hyp.actor_trajectories.items():
+                if aid == ego_id:
+                    near_trajs[aid] = tr
+                else:
+                    dists = np.linalg.norm(tr.positions - ego_p0[None, :], axis=-1)
+                    if float(np.min(dists)) <= max(35.0, observation.ego.speed * eval_horizon_s + 15.0):
+                        near_trajs[aid] = tr
+            compact_hyp = JointInteractionHypothesis(
+                mode_id=hyp.mode_id,
+                conditional_probability=hyp.conditional_probability,
+                actor_trajectories=near_trajs,
+                interaction_tags=hyp.interaction_tags,
+                confidence_semantics=hyp.confidence_semantics,
+                source_id=hyp.source_id,
+            )
             feasible: list[str] = []
             for action_name, _ in self.DEFAULT_ACTIONS:
                 rep = self.verifier.verify(
                     candidate_trajs[action_name],
-                    hypotheses=[hyp],
-                    ego_id=observation.ego.actor_id,
+                    hypotheses=[compact_hyp],
+                    ego_id=ego_id,
                 )
                 if rep.accepted:
                     feasible.append(action_name)

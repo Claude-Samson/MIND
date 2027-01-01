@@ -85,12 +85,17 @@ class SciPyLBFGSBackend:
         else:
             scales = np.ones_like(x0)
 
+        # Center around x0 only for large-magnitude world coordinates (e.g. UTM/AV2 > 50x scale)
+        # to prevent float-conditioning / line-search degradation while keeping origin-local problems exact.
+        use_offset = float(np.max(np.abs(x0 / scales))) > 50.0
+        origin = x0 if use_offset else np.zeros_like(x0)
+
         scaled_bounds = None
         if problem.bounds is not None:
             scaled_bounds = []
-            for (lo, hi), sc in zip(problem.bounds, scales):
-                lo_s = None if lo is None else float(lo) / float(sc)
-                hi_s = None if hi is None else float(hi) / float(sc)
+            for (lo, hi), orig_i, sc in zip(problem.bounds, origin, scales):
+                lo_s = None if lo is None else (float(lo) - float(orig_i)) / float(sc)
+                hi_s = None if hi is None else (float(hi) - float(orig_i)) / float(sc)
                 scaled_bounds.append((lo_s, hi_s))
 
         best_state: dict = {
@@ -100,14 +105,14 @@ class SciPyLBFGSBackend:
             "nfev": 0,
         }
 
-        def _wrapped_obj_grad(z_scaled: np.ndarray) -> tuple[float, np.ndarray]:
+        def _wrapped_obj_grad(u_scaled: np.ndarray) -> tuple[float, np.ndarray]:
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             if cfg.timeout_ms is not None and elapsed_ms > cfg.timeout_ms:
                 raise _OptimizationTimeout(
                     f"L-BFGS-B exceeded timeout_ms={cfg.timeout_ms:.1f}ms (elapsed={elapsed_ms:.1f}ms)"
                 )
 
-            z = z_scaled * scales
+            z = origin + u_scaled * scales
             val, grad = problem.objective_and_gradient(z)
             val_f = float(val)
             grad_arr = np.asarray(grad, dtype=np.float64).reshape(x0.shape)
@@ -126,11 +131,11 @@ class SciPyLBFGSBackend:
                 best_state["g_norm"] = g_norm
             return val_f, grad_scaled
 
-        z0_scaled = x0 / scales
+        u0_scaled = (x0 - origin) / scales
         try:
             res = minimize(
                 _wrapped_obj_grad,
-                z0_scaled,
+                u0_scaled,
                 method="L-BFGS-B",
                 jac=True,
                 bounds=scaled_bounds,
@@ -179,7 +184,7 @@ class SciPyLBFGSBackend:
             )
 
         elapsed = (time.perf_counter() - t0) * 1000.0
-        x_opt = np.asarray(res.x, dtype=np.float64) * scales
+        x_opt = origin + np.asarray(res.x, dtype=np.float64) * scales
         f_opt = float(res.fun)
         g_opt = np.asarray(res.jac, dtype=np.float64) / scales
         g_norm = float(np.linalg.norm(g_opt, ord=np.inf)) if np.isfinite(g_opt).all() else float("inf")
